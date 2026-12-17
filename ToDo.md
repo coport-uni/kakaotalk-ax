@@ -139,4 +139,4 @@ Progress (2026-12-17):
 - [x] `docs/fork_worklog.md`: what the fork has done so far: setup, issues and PRs with their state, causes found, fixes, verification results, open items; links to the verification records; no names, room names or message text
 - [x] `docs/README.md`: add the new document's row
 - [x] Verify: run the Quick Start commands from a fresh clone in the scratchpad (install into a scratch root, `kax status`); register the server with local scope in a scratch folder, check `claude mcp get`, remove that entry; check every claim in the worklog against the ToDo, PRs and records — fresh clone built in 53 s, `kax build` built, `kax status` ok; registration done with a scratch user folder instead (operator settings untouched, nothing to remove), `claude mcp list` `√ Connected`; links resolve
-- [ ] Commit, push, PR (base `fix/photo-drag-dpi`) with the verification output
+- [x] Commit, push, PR (base `fix/photo-drag-dpi`) with the verification output — 04601ae, PR #10; NOT VERIFIED: Claude Desktop (2b) and the VS Code extension listing, not run on this host
