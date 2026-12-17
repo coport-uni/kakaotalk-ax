@@ -327,3 +327,10 @@ From the same test run, tracked separately:
 
 The verification results are in
 [`../verification/2026_12_17_read_attachment_clear_point.md`](../verification/2026_12_17_read_attachment_clear_point.md).
+
+Issue #4 later found the causes of the drag end and of the
+`attachment_position_not_verified` run above, and a likely cause of the
+unexplained `user_input_active` results: Windows can record kax's own
+keys at a later tick than the guard's stamp. It replaced the drag with
+OCR of the time labels. See
+[`../verification/2026_12_17_photo_read_fix.md`](../verification/2026_12_17_photo_read_fix.md).

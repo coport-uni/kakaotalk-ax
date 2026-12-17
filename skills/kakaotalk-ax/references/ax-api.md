@@ -194,6 +194,7 @@ kax ax-call METHOD --args-file /absolute/path/arguments.json
 - `read_messages`(기본 `from="newest"`)에서 얻은 `kind: "attachment"` 행의 `rowIndex`와 최신 `snapshotId`로 사진 영역을 PNG(`imagePath`, MCP는 이미지 콘텐츠 포함)로 반환합니다.
 - 기본값은 `ocr=false`이며 텍스트 추출이 필요할 때만 `ocr=true`를 지정합니다. `output_path` 미지정 시 임시 PNG가 생성되며, 지정 시 존재하지 않는 절대 경로여야 합니다.
 - macOS 14.2+ 및 화면 기록 권한이 필요합니다. Windows는 `PrintWindow`로 캡처하며 필요 시 스크롤 후 가능한 범위에서 위치를 복원합니다.
+- Windows는 Ctrl+A 선택 띠로 행 위치를 잡고, 보이는 행만으로 위치가 정해지지 않으면 화면의 시각 라벨(예: `오후 2:48`)을 OCR해 행의 `timeText`와 맞춥니다(드래그 선택은 쓰지 않음). 같은 분에 보낸 메시지만 보여 위치가 하나로 정해지지 않으면 `attachment_position_not_verified`입니다. 도중에 사용자 입력으로 멈춰도(`user_input_active`) 선택을 지우고 스크롤 위치를 되돌립니다.
 
 ### `search_messages` · `close_search`
 - `use_app_search=true`(기본): 대화창 내 앱 검색의 이전 결과를 최대 `max_steps`(1~50)회 방문하며 주변 `context_rows`(0~10)행과 함께 반환합니다. `load_pages`(0~10)를 주면 검색 전 이전 대화를 먼저 요청합니다(`historyLoad`에 단계별 행 수 포함).
