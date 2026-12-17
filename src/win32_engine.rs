@@ -21,7 +21,10 @@ use crate::validation::{
 use crate::win32_api::{
     until, until_bool, OcrBackend, Win32Api, Window, VK_HOME, VK_PRIOR, VK_RETURN, WM_CLOSE,
 };
-use crate::win32_attachment::{viewport_key, PhotoLocator, PhotoLocatorHost};
+use crate::win32_attachment::{
+    selection_clear_point, selection_overlay, viewport_key, PhotoLocator, PhotoLocatorHost,
+    SelectionClear,
+};
 use crate::win32_clipboard::{ClipboardBackend, ForegroundGuard};
 use crate::win32_rows::{blank_chat, room_items, transcript_rows, RoomItem};
 
@@ -33,6 +36,13 @@ const TOP_CLASSES: &[&str] = &["EVA_Window_Dblclk", "#32770"];
 const LIST_CLASS: &str = "EVA_VH_ListControl_Dblclk";
 const COMPOSER_CLASS: &str = "RICHEDIT50W";
 const PLACEHOLDERS: &[&str] = &["메시지 입력", "Enter a message", "Type a message"];
+
+/// How long `after_copy` waits for the copy's highlight to be painted
+/// before it falls back. In the live diagnostics of issue #2 it was
+/// painted in the capture taken 130 ms after Ctrl+A; this leaves room
+/// for a slower repaint.
+const SELECTION_PAINT_WAIT_SECS: f64 = 0.2;
+const SELECTION_PAINT_POLL_SECS: f64 = 0.025;
 
 fn tab_y_offset(tab_id: i32) -> Option<i32> {
     match tab_id {
@@ -901,12 +911,51 @@ impl<A: Win32Api, C: ClipboardBackend<A>, O: OcrBackend> WindowsAx<A, C, O> {
         guard.focus(chat.history)
     }
 
-    fn after_copy(&self, chat: &ChatInfo, guard: &ForegroundGuard<'_, A>) -> Result<()> {
-        if self.api.is_window(chat.history) && self.api.get_foreground_window() == chat.hwnd {
-            guard.check()?;
-            self.api.clear_selection(chat.history)?;
+    /// Clear the history selection that a copy left behind.
+    ///
+    /// Clicks a point inside a selected row with posted messages, which
+    /// clears it without moving the cursor. The older margin sequence of
+    /// `Win32Api::clear_selection` is sent only when no such point is
+    /// found, because KakaoTalk ignores clicks in the margin on hosts
+    /// where its rows start further right.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when user input is detected or a window message
+    /// cannot be sent.
+    fn after_copy(
+        &self,
+        chat: &ChatInfo,
+        guard: &ForegroundGuard<'_, A>,
+    ) -> Result<SelectionClear> {
+        if !self.api.is_window(chat.history) || self.api.get_foreground_window() != chat.hwnd {
+            return Ok(SelectionClear::Skipped);
         }
-        Ok(())
+        guard.check()?;
+        let dpi = self.api.get_dpi_for_window(chat.hwnd);
+        // The highlight may not be painted yet right after Ctrl+C.
+        let point = until(
+            || {
+                let frame = self.api.capture(chat.history).ok()?;
+                if selection_overlay(&frame).is_empty() {
+                    return None;
+                }
+                selection_clear_point(&frame, dpi)
+            },
+            SELECTION_PAINT_WAIT_SECS,
+            SELECTION_PAINT_POLL_SECS,
+        );
+        match point {
+            Some((x, y)) => {
+                guard.check()?;
+                self.api.click(chat.history, x, y, false, false)?;
+                Ok(SelectionClear::RowClicked)
+            }
+            None => {
+                self.api.clear_selection(chat.history)?;
+                Ok(SelectionClear::MarginFallback)
+            }
+        }
     }
 
     fn copied(
@@ -1164,7 +1213,7 @@ impl<'a, A: Win32Api, C: ClipboardBackend<A>, O: OcrBackend> PhotoLocatorHost<A>
     fn arm_history(&self, guard: &mut ForegroundGuard<'_, A>) -> Result<()> {
         self.win.arm_history(self.chat, guard)
     }
-    fn after_copy(&self, guard: &mut ForegroundGuard<'_, A>) -> Result<()> {
+    fn after_copy(&self, guard: &mut ForegroundGuard<'_, A>) -> Result<SelectionClear> {
         self.win.after_copy(self.chat, guard)
     }
     fn copied_selection(&self, guard: &mut ForegroundGuard<'_, A>) -> Result<String> {
