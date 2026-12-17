@@ -54,7 +54,7 @@ Target: issue #2, fix F6 with F4. Method and checks: `docs/design/read_attachmen
 - [x] Stage 1: release build, existing `cargo test --locked` 293 passed, clippy at or under 30 warnings — 293 passed, 0 failed, 1 ignored; library 19 warnings and 27 distinct locations, same as before the change; changed lines match rustfmt
 - [ ] Stage 2, self chat (in progress): D10 point checked, D1 0 lines, `read_attachment` on both image rows with PNGs checked, `ocr=true` once, 0 lines after, regression set unchanged
 - [x] Stage 3, the one-to-one room, read only: D10 point avoids the avatar before any click, `read_messages` and `read_attachment`, no new window, 0 lines after — D10 (547, 788) on plain tint left of the operator's bubble, avatar and name outside every band; `read_messages` ok twice, 0 lines after (it also cleared the selection D10 left); the one attachment row is an emoticon, so `read_attachment` returned `attachment_row_required` before any input (correct); room closed, room search cleared
-- [ ] Stage 4: KakaoTalk restored, verification record, PR in the fork with `Closes #2`
+- [x] Stage 4: KakaoTalk restored, verification record, PR in the fork with `Closes #2` — docs/verification/2026_12_17_read_attachment_clear_point.md, commits 3f80c72, 5226df5, 6a199e2, PR #5 (base `chore/commonclaude-setup`), comments on #2 and #4; not to be merged while photo saving is NOT VERIFIED
 
 Plan update (2026-12-17, operator): keep `cargo test --locked` as a record even though it runs on the mock. Stage 2 also checks saving the photo: `output_path` set, omitted and already existing; PNG signature and size against the response; what each PNG shows (single photo or one cell of a multi-photo row); MCP image content. PNGs stay in the scratch directory.
 
