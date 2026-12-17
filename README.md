@@ -11,6 +11,107 @@ macOS와 Windows의 공식 카카오톡 앱에서 채팅방 탐색, 본문·사�
 
 `kax` 실행 파일 하나로 macOS에서는 Accessibility(AX)·ScreenCaptureKit·Vision OCR을, Windows에서는 Win32 API·WinRT OCR을 직접 호출합니다. Python, Xcode, Rust 도구 체인 설치가 필요하지 않으며, 카카오톡 DB·프로세스 메모리·네트워크 데이터에는 접근하지 않습니다.
 
+## Quick Start: this fork on Windows, connected to Claude
+
+This fork (`coport-uni/kakaotalk-ax`) adds Windows fixes that the original release does not
+have yet, among them reliable photo reading. The install scripts below download the original
+release, so build this fork from source instead. What the fork changed, and how each change
+was checked, is recorded in [`docs/fork_worklog.md`](docs/fork_worklog.md).
+
+`kax` is an **MCP server**: a small program that Claude starts on your PC and calls as a set
+of tools (the Model Context Protocol is the standard way to do that). `kax` drives the
+KakaoTalk window on the same PC, so it must run on the computer where KakaoTalk is open.
+
+![Quick Start output: kax finds KakaoTalk and Claude Code reports the server as connected](docs/media/quickstart_terminal.png)
+
+*Output of the commands below from a fresh clone. The user folder is shown as `C:\Users\<user>`.*
+
+**You need**
+
+- Windows 10 or 11, with the official KakaoTalk PC app open and logged in, in the same
+  desktop session.
+- The optical character recognition (OCR) part of the Korean language pack, in Windows
+  Settings under language and region. `kax` uses it to read the room list and photos.
+- [Rust](https://rustup.rs) (stable) and the Visual Studio 2022 Build Tools with the C++
+  workload, which provide the linker. To install the Build Tools, run this in an
+  administrator PowerShell:
+  ```powershell
+  winget install --id Microsoft.VisualStudio.2022.BuildTools -e --override "--passive --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
+  ```
+- Claude Code, or the Claude Desktop app, on the same PC.
+
+**1. Build and install `kax`**
+
+```powershell
+git clone --recurse-submodules https://github.com/coport-uni/kakaotalk-ax.git
+cd kakaotalk-ax
+cargo install --path . --locked
+kax build
+kax status
+```
+
+`cargo install` puts `kax.exe` in `%USERPROFILE%\.cargo\bin`, which `rustup` adds to `PATH`.
+`kax build` should report `"status": "built"`, and `kax status` should report
+`"status": "ok"` with the KakaoTalk process id. `items` lists the open chat windows.
+
+**2a. Connect it to Claude Code** (the CLI and the VS Code extension)
+
+If the `claude` command is missing, install the CLI first with
+`irm https://claude.ai/install.ps1 | iex` and open a new terminal. Then, from the
+`kakaotalk-ax` folder:
+
+```powershell
+claude mcp add --scope user --transport stdio kakaotalk-ax -- "$env:USERPROFILE\.cargo\bin\kax.exe" mcp
+claude mcp list
+New-Item -ItemType Directory -Force "$env:USERPROFILE\.claude\skills" | Out-Null
+Copy-Item -Recurse skills\kakaotalk-ax "$env:USERPROFILE\.claude\skills\kakaotalk-ax"
+```
+
+- `claude mcp add` registers the server for all your projects (`--scope user`).
+  `claude mcp list` should end with `√ Connected`, and `/mcp` inside a session shows the
+  same.
+- The copied folder is the **skill**: instructions that teach Claude how to use the tools
+  safely. It covers stopping on rooms with the same name, giving each send an
+  `operation_id`, and never working around a blocked call. Claude Code watches
+  `%USERPROFILE%\.claude\skills`; if a running session does not show the skill, run
+  `/reload-skills`.
+- Try it with a request such as "Read the last 5 messages of my own chat (나와의 채팅) in
+  KakaoTalk."
+
+**2b. Or connect it to Claude Desktop**
+
+In Claude Desktop, open Settings, then Developer, then **Edit Config**. This opens
+`%APPDATA%\Claude\claude_desktop_config.json`. Add the server with the full path, then quit
+Claude Desktop completely and start it again:
+
+```json
+{
+  "mcpServers": {
+    "kakaotalk-ax": {
+      "command": "C:\\Users\\<user>\\.cargo\\bin\\kax.exe",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+To add the skill there, zip the `skills\kakaotalk-ax` folder and upload it as described in
+[Use skills in Claude](https://support.claude.com/en/articles/12512180-use-skills-in-claude).
+
+**Not on claude.ai in the browser.** Its custom connectors reach a server over the internet
+from Anthropic's cloud. `kax` is a local program that controls your desktop. Exposing it to
+the internet would let anyone who reaches it read and send your KakaoTalk messages.
+
+**Before you use it**
+
+- Opening a room marks its messages as read. Try things in your own chat first.
+- Keep your hands off the keyboard and mouse while a call runs. Your input stops the call
+  with `user_input_active`, which is a safety check, not a fault.
+- Approve each `kakaotalk_ax_send` call yourself. Do not choose "always allow" for it in
+  Claude's permission prompt.
+- Keep the KakaoTalk main window open, not minimized, when Claude lists, searches or opens
+  rooms. Otherwise the call stops with `main_window_not_visible`.
+
 ## 설치
 
 ### macOS (Apple Silicon + Intel Universal)

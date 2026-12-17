@@ -2,6 +2,8 @@
 .DS_Store
 *.png
 !tests/**/*.png
+# README images (terminal output only, never chat content).
+!docs/media/*.png
 
 # ===== Claude Code (CommonClaude RepoSetup.md §6) =====
 .claude/settings.local.json
