@@ -2,3 +2,8 @@
 .DS_Store
 *.png
 !tests/**/*.png
+
+# ===== Claude Code (CommonClaude RepoSetup.md §6) =====
+.claude/settings.local.json
+CLAUDE.local.md
+_to_delete/
