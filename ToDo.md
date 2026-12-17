@@ -94,7 +94,7 @@ Part A, issue #4 (see LP R1, W4):
 - [x] Fix `PhotoLocator::selected`: drag end inset from the right edge becomes a named constant at 96 DPI, scaled by DPI, and checked against the measurement; no change to the `Win32Api` trait — `DRAG_END_RIGHT_INSET` 20 px at 96 DPI via `drag_end_x`: x 868 at 144 DPI
 - [x] Stage 1: `cargo test --locked` (record), clippy at or under 30, changed lines rustfmt-clean — 293 passed, 1 ignored; 19 + 11 = 30 warnings, none in `win32_attachment.rs`; no rustfmt hunk on changed lines
 - [x] Stage 2, self chat only: `read_attachment` on rows 10 and 11 with `output_path` in the scratch directory: `status: ok`, PNG signature, size equals `width` and `height`, what each PNG shows; `ocr=true` once; `output_path` omitted once; MCP `kakaotalk_ax_read_attachment` returns image content; 0 highlighted lines after; PNGs never committed — rows 6 to 9 `ok`, see `docs/verification/2026_12_17_photo_read_fix.md`
-- [ ] Verification record, commit, PR in the fork with `Closes #4`; restore KakaoTalk
+- [x] Verification record, commit, PR in the fork with `Closes #4`; restore KakaoTalk — PR #8
 
 Part B, room list scrolling (new issue):
 - [ ] Read how Windows `rooms` reads the list (`room_controls`, `list_rows`) and how macOS `rooms(scroll=true)` pages, stops and restores
@@ -123,7 +123,7 @@ Plan update (2026-12-17, operator): fix all three in this PR; replace the drag f
 - [x] (2) Cleanup on errors: after Ctrl+A, `after_copy` runs on every path; `restore` of the wheel position runs even when the guard check fails (posted wheel, no input); unit tests with the fake host where the original tests have one — `after_copy` and `wheel_unchecked`
 - [x] (1) Replace the drag fallback in `PhotoLocator::in_view`: OCR the time label beside each Ctrl+A band and match it to the rows' `timeText`, with a rule for rows that share a minute; no drag; unit tests — `time_label_offsets`
 - [x] Redo stage 1 and stage 2 on rows 6 to 9 (row 6 needs the wheel), MCP image content, 0 lines after — 305 passed; rows 6 to 9 `ok`, MCP image, 0 lines, cleanup after injected input
-- [ ] Verification record, `claude_test/README.md` rows for D13 and D15, commit, PR with `Closes #4`; restore KakaoTalk
+- [x] Verification record, `claude_test/README.md` rows for D13 and D15, commit, PR with `Closes #4`; restore KakaoTalk — PR #8 (base `fix/read-attachment-clear-point`)
 
 Progress (2026-12-17):
 - (3) cause found with a traced build outside the repository: `keys [65] stamp=36498343 sent_at=36498359 last=36498359`. Windows recorded the guard's own Ctrl+A at the tick of the send, not at the stamp, whenever `GetTickCount` moved on in between. Fix: `ForegroundGuard::accept_recorded_input` takes a recorded time from the stamp to now as the guard's own, after `keys`, `click` and every `drag` send. Tests: `own_keys_recorded_at_a_later_tick_are_not_user_input`, `input_recorded_before_the_stamp_still_counts_as_user_input`.
