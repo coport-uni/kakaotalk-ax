@@ -1,6 +1,6 @@
 //! One-off diagnostic for coport-uni/kakaotalk-ax#2.
 //!
-//! Runs experiments D1 to D5 and D7 to D10 of
+//! Runs experiments D1 to D5 and D7 to D15 of
 //! `docs/design/read_attachment_selection_not_cleared.md` against an
 //! already open KakaoTalk chat window and prints one JSON line per
 //! experiment. Each experiment selects every history row with Ctrl+A,
@@ -20,7 +20,9 @@ use std::time::Duration;
 
 use kakaotalk_ax::error::Result;
 use kakaotalk_ax::win32_api::Win32Api;
-use kakaotalk_ax::win32_attachment::{selection_clear_point, selection_overlay};
+use kakaotalk_ax::win32_attachment::{
+    photo_boxes, selected_ranges, selection_clear_point, selection_overlay,
+};
 use kakaotalk_ax::win32_clipboard::{Clipboard, ForegroundGuard};
 use kakaotalk_ax::win32_engine::{ChatInfo, WindowsAx};
 use kakaotalk_ax::win32_image::Frame;
@@ -112,7 +114,7 @@ fn main() {
     }
 }
 
-const EXPERIMENTS: [(&str, Experiment); 11] = [
+const EXPERIMENTS: [(&str, Experiment); 16] = [
     ("probe", probe),
     ("D1_snapshot_after_copy", d1_snapshot),
     ("D2_posted_clear_selection", d2_posted),
@@ -124,6 +126,11 @@ const EXPERIMENTS: [(&str, Experiment); 11] = [
     ("D8_real_click_tinted_row", d8_click_tinted_row),
     ("D9_posted_click_tinted_row", d9_posted_click_tinted_row),
     ("D10_clear_point", d10_clear_point),
+    ("D11_scrollbar_edge", d11_scrollbar_edge),
+    ("D12_drag_input_stamp", d12_drag_input_stamp),
+    ("D13_drag_start", d13_drag_start),
+    ("D14_photo_boxes", d14_photo_boxes),
+    ("D15_drag_motion", d15_drag_motion),
 ];
 
 type Experiment =
@@ -497,4 +504,306 @@ fn d10_clear_point(
         "point": point.map(|(x, y)| json!({"x": x, "y": y})),
         "capture": save(&marked, dir, name),
     }))
+}
+
+/// How far in from the history's right edge D11 looks for the scroll bar,
+/// in client pixels. Wider than any scroll bar seen at 150 % scaling.
+const SCROLLBAR_SEARCH_PX: i32 = 80;
+
+/// D11: where does the history's scroll bar begin? Walks `WindowFromPoint`
+/// leftwards from the right edge at three heights and reports, for each,
+/// the rightmost client x that still hits the history control and the
+/// window class hit right of it. Sends no input, so it is safe anywhere;
+/// it exists to size the drag end of `PhotoLocator::selected` (issue #4).
+fn d11_scrollbar_edge(
+    win: &Live,
+    chat: &ChatInfo,
+    _guard: &mut ForegroundGuard<'_, Win32Live>,
+    _dir: &Path,
+    _name: &str,
+) -> Result<Value> {
+    let (_, _, width, height) = win.api.rect(chat.history, true)?;
+    let mut heights = Vec::new();
+    for y in [height / 4, height / 2, height - height / 8] {
+        let mut last_history_x = None;
+        let mut other_class = None;
+        for inset in 1..=SCROLLBAR_SEARCH_PX {
+            let x = width - inset;
+            let (sx, sy) = win.api.point(chat.history, x, y, true)?;
+            let hit = win.api.window_from_point(sx, sy);
+            if hit == chat.history {
+                last_history_x = Some(x);
+                break;
+            }
+            other_class.get_or_insert_with(|| win.api.class_name(hit));
+        }
+        heights.push(json!({
+            "y": y,
+            "lastHistoryX": last_history_x,
+            "insetFromRight": last_history_x.map(|x| width - x),
+            "classRightOfIt": other_class,
+        }));
+    }
+    Ok(json!({
+        "clientWidth": width,
+        "dpi": win.api.get_dpi_for_window(chat.hwnd),
+        "currentDragEndX": width - 20,
+        "heights": heights,
+    }))
+}
+
+/// Drag-end inset at 96 DPI that `PhotoLocator::selected` used, scaled by
+/// DPI, before #4 removed the drag from `src/win32_attachment.rs`.
+const DRAG_END_RIGHT_INSET: f64 = 20.0;
+
+/// D12: does a drag like the one in `PhotoLocator::selected` trip the
+/// guard's own input check? Drags over the lowest photo fully in view,
+/// the way `selected` does, then reports `GetLastInputInfo` against the
+/// tick the guard stamped on its events. Clears the selection afterwards
+/// with a posted click on `selection_clear_point`, which needs no stamp.
+fn d12_drag_input_stamp(
+    win: &Live,
+    chat: &ChatInfo,
+    guard: &mut ForegroundGuard<'_, Win32Live>,
+    dir: &Path,
+    name: &str,
+) -> Result<Value> {
+    let dpi = win.api.get_dpi_for_window(chat.hwnd);
+    let frame = win.api.capture(chat.history)?;
+    let Some(&(x, top, right, bottom)) = photo_boxes(&frame, dpi).last() else {
+        return Ok(json!({"error": "no photo box in view"}));
+    };
+    let scale = dpi as f64 / 96.0;
+    let end_x = frame.width as i32 - (DRAG_END_RIGHT_INSET * scale).round() as i32;
+    let sel_top = (top as i32 - 5).max(4);
+    let sel_bottom = (bottom as i32 + 4).min(frame.height as i32 - 5);
+    let point = (((x + right) / 2) as i32, ((top + bottom) / 2) as i32);
+
+    let before = win.api.last_input()?;
+    guard.focus(chat.history)?;
+    let drag = guard.drag(chat.history, (5, sel_top), (end_x, sel_bottom), &[point]);
+    let after_drag = win.api.last_input()?;
+    sleep(Duration::from_millis(200));
+    let after_wait = win.api.last_input()?;
+    let selected = win.api.capture(chat.history)?;
+    let selected_bands = selection_overlay(&selected);
+    let capture = save(&selected, dir, name);
+
+    let cleared = match selection_clear_point(&selected, dpi) {
+        Some((cx, cy)) => {
+            win.api.click(chat.history, cx, cy, false, false)?;
+            sleep(Duration::from_millis(400));
+            bands(win, chat)?.is_empty()
+        }
+        None => selected_bands.is_empty(),
+    };
+    Ok(json!({
+        "photoBox": [x, top, right, bottom],
+        "dragStart": [5, sel_top],
+        "dragVia": [point.0, point.1],
+        "dragEnd": [end_x, sel_bottom],
+        "dragResult": match &drag { Ok(()) => "ok".to_string(), Err(e) => format!("{e:?}") },
+        "ownTick": guard.own_tick,
+        "lastInputBefore": before,
+        "lastInputAfterDrag": after_drag,
+        "lastInputAfter200ms": after_wait,
+        "afterDragIsOwn": guard.allowed_ticks.contains(&after_drag),
+        "afterWaitIsOwn": guard.allowed_ticks.contains(&after_wait),
+        "bandsSelected": selected_bands.len(),
+        "linesSelected": tinted_lines(&selected_bands),
+        "capture": capture,
+        "clearedAfter": cleared,
+    }))
+}
+
+/// How far left of the photo the D13 starts sit, in pixels at 96 DPI:
+/// clear of the photo's edge, but inside the row.
+const DRAG_START_LEFT_GAP: f64 = 8.0;
+
+/// Time the app gets to paint the drag highlight, as in `SELECT_PAINT_MS`.
+const DRAG_PAINT_MS: u64 = 130;
+
+/// D13: which drag start selects the photo row? Drags from three starts
+/// to the end `PhotoLocator::selected` uses, over the lowest photo in
+/// view: the old left margin `(5, top)`, left of the photo above it, and
+/// left of the photo inside its row. Counts the bands with
+/// `selected_ranges`, as `selected` does, and clears each selection with
+/// a posted click on `selection_clear_point` before the next start.
+fn d13_drag_start(
+    win: &Live,
+    chat: &ChatInfo,
+    guard: &mut ForegroundGuard<'_, Win32Live>,
+    dir: &Path,
+    name: &str,
+) -> Result<Value> {
+    let dpi = win.api.get_dpi_for_window(chat.hwnd);
+    let first = win.api.capture(chat.history)?;
+    let Some(&(x, top, right, bottom)) = photo_boxes(&first, dpi).last() else {
+        return Ok(json!({"error": "no photo box in view"}));
+    };
+    let scale = dpi as f64 / 96.0;
+    let end_x = first.width as i32 - (DRAG_END_RIGHT_INSET * scale).round() as i32;
+    let sel_top = (top as i32 - 5).max(4);
+    let sel_bottom = (bottom as i32 + 4).min(first.height as i32 - 5);
+    let point = (((x + right) / 2) as i32, ((top + bottom) / 2) as i32);
+    let left_x = x as i32 - (DRAG_START_LEFT_GAP * scale).round() as i32;
+    let starts = [
+        ("margin", (MARGIN_X as i32, sel_top)),
+        ("leftAbove", (left_x, sel_top)),
+        ("leftInside", (left_x, (top + (bottom - top) / 4) as i32)),
+    ];
+
+    let mut results = Vec::new();
+    for (label, start) in starts {
+        let clean = win.api.capture(chat.history)?;
+        guard.focus(chat.history)?;
+        let drag = guard.drag(chat.history, start, (end_x, sel_bottom), &[point]);
+        sleep(Duration::from_millis(DRAG_PAINT_MS));
+        let selected = win.api.capture(chat.history)?;
+        let ranges = selected_ranges(&clean, &selected);
+        let covers = ranges
+            .iter()
+            .any(|&(t, b)| t.saturating_sub(3) <= top && bottom <= b + 3);
+        let overlay = selection_overlay(&selected);
+        let capture = save(&selected, dir, &format!("{name}_{label}"));
+        let cleared = match selection_clear_point(&selected, dpi) {
+            Some((cx, cy)) => {
+                win.api.click(chat.history, cx, cy, false, false)?;
+                sleep(Duration::from_millis(400));
+                bands(win, chat)?.is_empty()
+            }
+            None => overlay.is_empty(),
+        };
+        results.push(json!({
+            "start": label,
+            "dragStart": [start.0, start.1],
+            "dragResult": match &drag { Ok(()) => "ok".to_string(), Err(e) => format!("{e:?}") },
+            "selectedRanges": ranges,
+            "rangeCoversPhoto": covers,
+            "overlayBands": overlay.len(),
+            "capture": capture,
+            "clearedAfter": cleared,
+        }));
+        sleep(BETWEEN_EXPERIMENTS);
+    }
+    Ok(json!({
+        "photoBox": [x, top, right, bottom],
+        "dragVia": [point.0, point.1],
+        "dragEnd": [end_x, sel_bottom],
+        "starts": results,
+    }))
+}
+
+/// D14: which rectangles does `photo_boxes` find in the current view?
+/// Sends no input. Saves the capture and one crop per box, so a box that
+/// covers only part of a photo (the 354 x 64 strip of issue #4) shows.
+fn d14_photo_boxes(
+    win: &Live,
+    chat: &ChatInfo,
+    _guard: &mut ForegroundGuard<'_, Win32Live>,
+    dir: &Path,
+    name: &str,
+) -> Result<Value> {
+    let dpi = win.api.get_dpi_for_window(chat.hwnd);
+    let frame = win.api.capture(chat.history)?;
+    let boxes = photo_boxes(&frame, dpi);
+    let mut listed = Vec::new();
+    for (i, &(x1, y1, x2, y2)) in boxes.iter().enumerate() {
+        let crop = frame.crop(x1, y1, x2, y2)?;
+        listed.push(json!({
+            "box": [x1, y1, x2, y2],
+            "size": [x2 - x1, y2 - y1],
+            "crop": save(&crop, dir, &format!("{name}_box{i}")),
+        }));
+    }
+    Ok(json!({
+        "dpi": dpi,
+        "frame": [frame.width, frame.height],
+        "capture": save(&frame, dir, name),
+        "boxes": listed,
+    }))
+}
+
+/// Step between interpolated drag points in D15, in client pixels.
+const DRAG_STEP_PX: i32 = 12;
+
+/// Points from `from` to `to`, `DRAG_STEP_PX` apart, `to` included.
+fn interpolate(from: (i32, i32), to: (i32, i32)) -> Vec<(i32, i32)> {
+    let (dx, dy) = (to.0 - from.0, to.1 - from.1);
+    let steps = (dx.abs().max(dy.abs()) / DRAG_STEP_PX).max(1);
+    (1..=steps)
+        .map(|i| (from.0 + dx * i / steps, from.1 + dy * i / steps))
+        .collect()
+}
+
+/// D15: does the motion of the drag matter? D13 found no start that
+/// selects with the one jump through the photo centre that
+/// `PhotoLocator::selected` makes. Tries small steps beside and below the
+/// photo, small steps straight across it, and small steps across the row
+/// below the photo (a text row in the self chat), each judged with
+/// `selected_ranges` and cleared with a posted click afterwards.
+fn d15_drag_motion(
+    win: &Live,
+    chat: &ChatInfo,
+    guard: &mut ForegroundGuard<'_, Win32Live>,
+    dir: &Path,
+    name: &str,
+) -> Result<Value> {
+    let dpi = win.api.get_dpi_for_window(chat.hwnd);
+    let first = win.api.capture(chat.history)?;
+    let Some(&(x, top, _right, bottom)) = photo_boxes(&first, dpi).last() else {
+        return Ok(json!({"error": "no photo box in view"}));
+    };
+    let scale = dpi as f64 / 96.0;
+    let end_x = first.width as i32 - (DRAG_END_RIGHT_INSET * scale).round() as i32;
+    let sel_bottom = (bottom as i32 + 4).min(first.height as i32 - 5);
+    let left_x = x as i32 - (DRAG_START_LEFT_GAP * scale).round() as i32;
+    let start = (left_x, (top + (bottom - top) / 4) as i32);
+    let corner = (left_x, sel_bottom);
+
+    let mut beside = interpolate(start, corner);
+    beside.extend(interpolate(corner, (end_x, sel_bottom)));
+    let across = interpolate(start, (end_x, sel_bottom));
+    let text_start = ((first.width / 4) as i32, sel_bottom + 16);
+    let text_end = (end_x, first.height as i32 - 8);
+    let text_row = interpolate(text_start, text_end);
+    let variants = [
+        ("smoothBeside", start, beside),
+        ("smoothAcross", start, across),
+        ("textRow", text_start, text_row),
+    ];
+
+    let mut results = Vec::new();
+    for (label, origin, mut path) in variants {
+        let end = path.pop().unwrap_or(origin);
+        let clean = win.api.capture(chat.history)?;
+        guard.focus(chat.history)?;
+        let drag = guard.drag(chat.history, origin, end, &path);
+        sleep(Duration::from_millis(DRAG_PAINT_MS));
+        let selected = win.api.capture(chat.history)?;
+        let ranges = selected_ranges(&clean, &selected);
+        let overlay = selection_overlay(&selected);
+        let capture = save(&selected, dir, &format!("{name}_{label}"));
+        let cleared = match selection_clear_point(&selected, dpi) {
+            Some((cx, cy)) => {
+                win.api.click(chat.history, cx, cy, false, false)?;
+                sleep(Duration::from_millis(400));
+                bands(win, chat)?.is_empty()
+            }
+            None => overlay.is_empty(),
+        };
+        results.push(json!({
+            "variant": label,
+            "dragStart": [origin.0, origin.1],
+            "dragEnd": [end.0, end.1],
+            "points": path.len() + 2,
+            "dragResult": match &drag { Ok(()) => "ok".to_string(), Err(e) => format!("{e:?}") },
+            "selectedRanges": ranges,
+            "overlayBands": overlay.len(),
+            "capture": capture,
+            "clearedAfter": cleared,
+        }));
+        sleep(BETWEEN_EXPERIMENTS);
+    }
+    Ok(json!({"photoBox": [x, top, _right, bottom], "variants": results}))
 }
