@@ -29,3 +29,15 @@ conventions for Rust names, comments and docs, with the project's
 - [x] Commit, push and PR in the fork — de31131, PR #3 (not merged: open items below)
 
 Operator decision (2026-12-17): no releases for now. Keep Actions inactive in the fork; if Actions are enabled later, disable the `Release` workflow first.
+
+## 2026-12-17 | Diagnose the read_attachment selection failure (#2)
+
+Target: issue #2, experiments of `docs/design/read_attachment_selection_not_cleared.md` §5. Method: `claude_test/diag_selection`, a one-off program on the `kax` library, run on the self chat only with the operator hands off. Purpose: find which of H1 to H4 holds and pick a fix. The operator approved in chat. Implementing the fix is not part of this entry.
+
+- [x] Branch `diag/read-attachment-selection` from `chore/commonclaude-setup`
+- [x] `claude_test/diag_selection` with `probe`, D1 to D5 and D7 to D9, listed in `claude_test/README.md`
+- [x] Run each experiment in a freshly reopened chat window — every clearing path clicks at x = 5, where no row is drawn; a click inside a highlighted row clears it within 100 ms, real or posted; Escape closes the chat window
+- [ ] D6 at 100 % scaling — not run, needs the display setting changed; low priority now that the cause is known
+- [x] Results in the design note §5 and on issue #2, fix F6 chosen — 7028149
+- [x] Restore KakaoTalk: windows closed, main window minimized again
+- [x] `cargo test --locked` after adding the package: 293 passed, unchanged
