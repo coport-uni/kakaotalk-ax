@@ -46,14 +46,16 @@ Target: issue #2, experiments of `docs/design/read_attachment_selection_not_clea
 
 Target: issue #2, fix F6 with F4. Method and checks: `docs/design/read_attachment_selection_not_cleared.md` §7. Operator decisions: real-environment verification only, no new tests on the mock `Win32Api`; stage 3 in the operator's one-to-one room with one friend (named in chat, not recorded here). Waiting for the operator's approval of this plan.
 
-- [ ] Branch `fix/read-attachment-clear-point` from `diag/read-attachment-selection`
-- [ ] `selection_clear_point` in `src/win32_attachment.rs`
-- [ ] `after_copy` clicks that point with posted messages, falls back to `clear_selection`, reports a skip
-- [ ] `clean_view` clicks that point with real input, falls back to `(5, height - 8)`
-- [ ] `D10_clear_point` in `claude_test/diag_selection`, README row
-- [ ] Stage 1: release build, existing `cargo test --locked` 293 passed, clippy at or under 30 warnings
-- [ ] Stage 2, self chat: D10 point checked, D1 0 lines, `read_attachment` on both image rows with PNGs checked, `ocr=true` once, 0 lines after, regression set unchanged
+- [x] Branch `fix/read-attachment-clear-point` from `diag/read-attachment-selection`
+- [x] `selection_clear_point` in `src/win32_attachment.rs` — tint constants named, lines tried from the band middle outwards; not committed until verified
+- [x] `after_copy` clicks that point with posted messages, falls back to `clear_selection`, reports a skip — returns `SelectionClear`; `clean_view` turns `Skipped` into `foreground_changed`
+- [x] `clean_view` clicks that point with real input, falls back to `(5, height - 8)`
+- [x] `D10_clear_point` in `claude_test/diag_selection`, README row
+- [x] Stage 1: release build, existing `cargo test --locked` 293 passed, clippy at or under 30 warnings — 293 passed, 0 failed, 1 ignored; library 19 warnings and 27 distinct locations, same as before the change; changed lines match rustfmt
+- [ ] Stage 2, self chat (in progress): D10 point checked, D1 0 lines, `read_attachment` on both image rows with PNGs checked, `ocr=true` once, 0 lines after, regression set unchanged
 - [ ] Stage 3, the one-to-one room, read only: D10 point avoids the avatar before any click, `read_messages` and `read_attachment`, no new window, 0 lines after
 - [ ] Stage 4: KakaoTalk restored, verification record, PR in the fork with `Closes #2`
 
 Plan update (2026-12-17, operator): keep `cargo test --locked` as a record even though it runs on the mock. Stage 2 also checks saving the photo: `output_path` set, omitted and already existing; PNG signature and size against the response; what each PNG shows (single photo or one cell of a multi-photo row); MCP image content. PNGs stay in the scratch directory.
+
+Stage 2 progress (2026-12-17): D10 marked (475, 453), on plain tint left of the bubble; D1 with the fixed library 0 highlighted lines (906 before); fixed `read_messages` then a capture with no input, 0 lines; `load_more` brought image rows 10 and 11 into the snapshot. The four `read_attachment` runs stopped with `user_input_active` twice and `click_target_obscured` twice, because the Windows Start menu, not opened by Claude, covered the chat window; not yet judged. Separate finding: `load_more` returned `user_input_active` after 61 s with no input, although it had loaded 31 more rows.
