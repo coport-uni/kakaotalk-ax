@@ -27,3 +27,5 @@ conventions for Rust names, comments and docs, with the project's
 - [ ] Visual Studio Build Tools, then `cargo test --locked` from PowerShell
 - [x] Issue for the `read_attachment` failure in the fork — #2 (setup: #1)
 - [x] Commit, push and PR in the fork — de31131, PR #3 (not merged: open items below)
+
+Operator decision (2026-12-17): no releases for now. Keep Actions inactive in the fork; if Actions are enabled later, disable the `Release` workflow first.
