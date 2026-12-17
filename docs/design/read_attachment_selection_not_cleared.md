@@ -205,27 +205,80 @@ Chosen order after the diagnostics:
 Open risk: only the self chat was tested. In a room with other people,
 the start of the tint may sit next to an avatar, and a click on an
 avatar opens a profile window. The tint-only patch check is meant to
-avoid that, but it must be checked live in a test room before release.
+avoid that; §7.2 stage 3 checks it in a real one-to-one room before
+any click is sent.
 
-## 7. Tests for the Fix
+## 7. Implementation and Verification Plan
 
-- Unit, `tests/win32_operations.rs` style with the mock `Win32Api`:
-  for a synthetic frame with right-aligned tinted rows, the clearing
-  point lies inside a tinted row, on a tint-only patch, and never in the
-  left margin. A frame with no tint-only patch falls back to the old
-  point. `after_copy` reports a skip when the foreground is another
-  window.
-- Live, on this host: `read_attachment` on both image rows of the self
-  chat returns an `imagePath`, the PNG shows the photo, and no history
-  row is highlighted after the call. Also run with `ocr=true`. Repeat
-  `claude_test/diag_selection` D1: 0 highlighted lines after
-  `read_messages`.
-- Live, in a room with other people, chosen by the operator: no
-  profile window or link opens during `read_messages` and
-  `read_attachment`.
-- Regression, live: `read_messages`, `search_messages` and
-  `send_message` on the self chat still pass. The same 13 error paths
-  still return their reasons.
+Operator decisions, 2026-12-17: verify the fix only in the real
+environment, with no new tests on the mock `Win32Api`; run the stage 3
+check in the operator's one-to-one room with one friend, named in chat
+and not recorded here because this repository is public.
+
+### 7.1 Implementation
+
+Branch `fix/read-attachment-clear-point`, cut from
+`diag/read-attachment-selection`. The `Win32Api` trait does not change.
+
+| Place | Change |
+|-------|--------|
+| `src/win32_attachment.rs` | New function `selection_clear_point(frame, dpi)`. For each highlighted band, find where the tint begins on the band's middle line, then return the first point to its right whose surrounding patch is tint only. Patch size, inset and tint tolerance are named constants scaled by DPI. `None` when no band has such a patch |
+| `src/win32_engine.rs`, `after_copy` | Capture the history control, click the point from `selection_clear_point` with posted messages (the D9 method, so the cursor does not move), and fall back to `clear_selection` when there is no point. Return whether a clear was attempted or skipped (F4) |
+| `src/win32_attachment.rs`, `clean_view` | Click the point from `selection_clear_point` with real input instead of `(5, height - 8)`; keep `(5, height - 8)` only when there is no point |
+| `claude_test/diag_selection` | New experiment `D10_clear_point`: Ctrl+A, then save the capture with the chosen point marked, without clicking, so the point can be inspected before any click is sent |
+
+### 7.2 Verification
+
+Everything below runs before the first commit of the fix (CommonClaude
+§5.1), and the real output goes into the PR's Testing section. The
+operator keeps hands off the keyboard and mouse during stages 2 and 3,
+and calls are at least 3 s apart.
+
+**Stage 1, build and regression.** `cargo build --release` and
+`cargo build` of `claude_test/diag_selection`. The existing
+`cargo test --locked` suite runs unchanged as a regression check: 293
+passed, 0 failed. `cargo clippy --all-targets --locked` reports no more
+than the 30-warning baseline and none in changed lines. New tests on
+the mock `Win32Api` are not written.
+
+**Stage 2, the self chat.**
+
+1. `D10_clear_point`: the marked point lies inside a highlighted row,
+   on plain tint, not on a bubble, link or the timestamp. Checked by
+   looking at the saved capture.
+2. `D1_snapshot_after_copy` with the fixed library: 0 highlighted lines
+   after the `read_messages` copy path (906 before the fix).
+3. `load_more` until both image rows are in the snapshot, then
+   `read_attachment` on each: both return `status: ok` and an
+   `imagePath`, and each PNG shows the photo. One of them again with
+   `ocr=true`.
+4. A capture with no input after the calls: 0 highlighted lines.
+5. Regression: `read_messages` paging, `search_messages` and
+   `close_search`, `read_many`, and the 13 error paths of the live test
+   give the same results as on 2026-12-17.
+
+**Stage 3, the operator's one-to-one room.** Read only: nothing is
+sent, and message text is not recorded. Opening the room marks its
+messages as read, which the operator accepted by choosing it.
+
+1. Find the room with `search_rooms`, open it with `open_room`, and
+   read the raw window title from `ax-windows`.
+2. List every top-level window of the KakaoTalk process and of the
+   default browser before the calls.
+3. `D10_clear_point` on that window: the marked point avoids the
+   friend's avatar and name. If it does not, stop here, before any
+   click.
+4. `read_messages`, then `read_attachment` on an image row if the
+   snapshot has one.
+5. List the windows again: no new profile window, image viewer or
+   browser window. A capture with no input: 0 highlighted lines.
+6. Close the room with `close_room` and clear the room search.
+
+**Stage 4, wrap-up.** Restore KakaoTalk (opened windows closed, main
+window minimized again), add a verification record under
+`docs/verification/`, and open a PR inside the fork with `Closes #2`.
+Any step not run is written as NOT VERIFIED, and such a PR is not
+merged.
 
 ## 8. Related Findings Not in Scope
 

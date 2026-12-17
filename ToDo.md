@@ -41,3 +41,17 @@ Target: issue #2, experiments of `docs/design/read_attachment_selection_not_clea
 - [x] Results in the design note §5 and on issue #2, fix F6 chosen — 7028149
 - [x] Restore KakaoTalk: windows closed, main window minimized again
 - [x] `cargo test --locked` after adding the package: 293 passed, unchanged
+
+## 2026-12-17 | Fix the read_attachment clearing point (#2) — plan
+
+Target: issue #2, fix F6 with F4. Method and checks: `docs/design/read_attachment_selection_not_cleared.md` §7. Operator decisions: real-environment verification only, no new tests on the mock `Win32Api`; stage 3 in the operator's one-to-one room with one friend (named in chat, not recorded here). Waiting for the operator's approval of this plan.
+
+- [ ] Branch `fix/read-attachment-clear-point` from `diag/read-attachment-selection`
+- [ ] `selection_clear_point` in `src/win32_attachment.rs`
+- [ ] `after_copy` clicks that point with posted messages, falls back to `clear_selection`, reports a skip
+- [ ] `clean_view` clicks that point with real input, falls back to `(5, height - 8)`
+- [ ] `D10_clear_point` in `claude_test/diag_selection`, README row
+- [ ] Stage 1: release build, existing `cargo test --locked` 293 passed, clippy at or under 30 warnings
+- [ ] Stage 2, self chat: D10 point checked, D1 0 lines, `read_attachment` on both image rows with PNGs checked, `ocr=true` once, 0 lines after, regression set unchanged
+- [ ] Stage 3, the one-to-one room, read only: D10 point avoids the avatar before any click, `read_messages` and `read_attachment`, no new window, 0 lines after
+- [ ] Stage 4: KakaoTalk restored, verification record, PR in the fork with `Closes #2`
