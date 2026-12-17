@@ -26,7 +26,8 @@ use crate::win32_attachment::{
     SelectionClear,
 };
 use crate::win32_clipboard::{ClipboardBackend, ForegroundGuard};
-use crate::win32_rows::{blank_chat, room_items, transcript_rows, RoomItem};
+use crate::win32_image::Frame;
+use crate::win32_rows::{blank_chat, room_items, transcript_rows, OcrLine, RoomItem};
 
 pub const WIN32_SOURCE: &str = "windows_win32";
 pub const CLIPBOARD_SOURCE: &str = "windows_clipboard";
@@ -919,19 +920,23 @@ impl<A: Win32Api, C: ClipboardBackend<A>, O: OcrBackend> WindowsAx<A, C, O> {
     /// found, because KakaoTalk ignores clicks in the margin on hosts
     /// where its rows start further right.
     ///
+    /// It runs even when the guard has seen user input. Every message it
+    /// sends is posted and moves no cursor, and a call that stopped with
+    /// `user_input_active` used to leave every history row selected
+    /// (issue #4).
+    ///
     /// # Errors
     ///
-    /// Returns an error when user input is detected or a window message
-    /// cannot be sent.
+    /// Returns an error when the history cannot be captured or a window
+    /// message cannot be sent.
     fn after_copy(
         &self,
         chat: &ChatInfo,
-        guard: &ForegroundGuard<'_, A>,
+        _guard: &ForegroundGuard<'_, A>,
     ) -> Result<SelectionClear> {
         if !self.api.is_window(chat.history) || self.api.get_foreground_window() != chat.hwnd {
             return Ok(SelectionClear::Skipped);
         }
-        guard.check()?;
         let dpi = self.api.get_dpi_for_window(chat.hwnd);
         // The highlight may not be painted yet right after Ctrl+C.
         let point = until(
@@ -947,7 +952,6 @@ impl<A: Win32Api, C: ClipboardBackend<A>, O: OcrBackend> WindowsAx<A, C, O> {
         );
         match point {
             Some((x, y)) => {
-                guard.check()?;
                 self.api.click(chat.history, x, y, false, false)?;
                 Ok(SelectionClear::RowClicked)
             }
@@ -1216,8 +1220,8 @@ impl<'a, A: Win32Api, C: ClipboardBackend<A>, O: OcrBackend> PhotoLocatorHost<A>
     fn after_copy(&self, guard: &mut ForegroundGuard<'_, A>) -> Result<SelectionClear> {
         self.win.after_copy(self.chat, guard)
     }
-    fn copied_selection(&self, guard: &mut ForegroundGuard<'_, A>) -> Result<String> {
-        self.win.copied(self.chat, guard, false)
+    fn ocr_lines(&self, frame: &Frame) -> Result<Vec<OcrLine>> {
+        self.win.ocr.recognize("ko", frame)
     }
 }
 

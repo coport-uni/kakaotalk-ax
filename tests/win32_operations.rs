@@ -100,6 +100,14 @@ struct DesktopState {
     armed: bool,
     require_physical_arm: bool,
     block_restore_to: Option<usize>,
+    /// History frames shown at each wheel position, from position 0.
+    wheel_frames: Vec<Frame>,
+    wheel_position: i32,
+    wheel_deltas: Vec<i32>,
+    /// Simulated user input right after this many wheel notches.
+    input_on_wheel: Option<usize>,
+    /// Simulated user input right after the copy keys.
+    input_on_copy: bool,
 }
 
 struct Desktop {
@@ -173,6 +181,11 @@ impl Desktop {
                 armed: false,
                 require_physical_arm: false,
                 block_restore_to: None,
+                wheel_frames: Vec::new(),
+                wheel_position: 0,
+                wheel_deltas: Vec::new(),
+                input_on_wheel: None,
+                input_on_copy: false,
             }),
         });
         d.add_chat(20, NAME);
@@ -443,7 +456,19 @@ impl Win32Api for Desktop {
         }
         Ok(())
     }
-    fn wheel(&self, _hwnd: usize, _delta: i32) -> Result<()> { Ok(()) }
+    fn wheel(&self, _hwnd: usize, delta: i32) -> Result<()> {
+        let mut st = self.st.lock().unwrap();
+        st.wheel_deltas.push(delta);
+        if !st.wheel_frames.is_empty() {
+            let last = st.wheel_frames.len() as i32 - 1;
+            st.wheel_position = (st.wheel_position + delta.signum()).clamp(0, last);
+            st.custom_frame = Some(st.wheel_frames[st.wheel_position as usize].clone());
+        }
+        if st.input_on_wheel == Some(st.wheel_deltas.len()) {
+            st.input += 1;
+        }
+        Ok(())
+    }
     fn tick(&self) -> u32 { self.st.lock().unwrap().input + 500 }
     fn last_input(&self) -> Result<u32> { Ok(self.st.lock().unwrap().input) }
     fn idle(&self, _ms: u32) -> Result<u32> {
@@ -585,7 +610,10 @@ impl ClipboardBackend<Desktop> for DesktopClipboard {
         *self.copy_calls.lock().unwrap() += 1;
         perform(guard)?;
         check_target()?;
-        let st = self.api.st.lock().unwrap();
+        let mut st = self.api.st.lock().unwrap();
+        if st.input_on_copy {
+            st.input += 1;
+        }
         if st.require_physical_arm && !st.armed {
             return Err(KaxError::blocked("clipboard_copy_not_observed"));
         }
@@ -974,6 +1002,60 @@ fn snapshot_arms_list_separates_ctrl_a_ctrl_c_and_falls_back_to_physical_gutter_
 }
 
 #[test]
+fn selection_is_cleared_even_when_user_input_follows_the_copy() {
+    let (api, _clip, _ocr, win, _dir) = setup();
+    {
+        let mut st = api.st.lock().unwrap();
+        st.selected_frame = Some(make_frame(380, 300, &[]));
+        st.input_on_copy = true;
+    }
+    let _ = win.read_messages(NAME, 50, 0, "").unwrap();
+    let st = api.st.lock().unwrap();
+    assert!(!st.ctrl_a_selected);
+    assert!(st.clear_selection_calls >= 1);
+}
+
+#[test]
+fn attachment_search_stopped_by_user_input_restores_the_scroll_position() {
+    let (api, _clip, _ocr, win, _dir) = setup();
+    api.st
+        .lock()
+        .unwrap()
+        .transcripts
+        .get_mut(&20)
+        .unwrap()
+        .push_str("[A] [오후 1:01] 사진\r\n");
+    let page = win.read_messages(NAME, 50, 0, "").unwrap();
+    let snap = page["snapshotId"].as_str().unwrap().to_string();
+    let row = page["items"].as_array().unwrap().last().unwrap()["rowIndex"]
+        .as_i64()
+        .unwrap();
+    // Views with a mark too narrow to be a photo, so the search wheels on
+    // until the simulated user input after the second notch stops it.
+    let views: Vec<Frame> = (0..4)
+        .map(|k| {
+            make_frame(
+                380,
+                300,
+                &[(20, 20 + 30 * k, 40, 40 + 30 * k, (30, 80, 190))],
+            )
+        })
+        .collect();
+    {
+        let mut st = api.st.lock().unwrap();
+        st.custom_frame = Some(views[0].clone());
+        st.wheel_frames = views;
+        st.input_on_wheel = Some(2);
+    }
+    let res = win.read_attachment(NAME, row, &snap, None, false).unwrap();
+    assert_eq!(res["reason"], "user_input_active");
+    let st = api.st.lock().unwrap();
+    assert!(st.wheel_deltas.len() > 2);
+    assert_eq!(st.wheel_deltas.iter().sum::<i32>(), 0);
+    assert_eq!(st.wheel_position, 0);
+}
+
+#[test]
 fn minimized_chat_composer_empty_restores_for_placeholder_and_preserves_real_draft() {
     let (api, _clip, _ocr, win, _dir) = setup();
     {
@@ -1057,7 +1139,9 @@ fn attachment_rechecks_snapshot_and_rejects_existing_output_path() {
         .unwrap_err();
     assert!(err.message().contains("already exists"));
 
-    // Success path: valid rendered photo box + darkened selection band
+    // Success path: valid rendered photo box + darkened selection bands,
+    // one per row (date, text, photo), so the whole chat is in view and the
+    // photo's row needs no time label.
     let clean = make_frame(
         380,
         300,
@@ -1067,6 +1151,8 @@ fn attachment_rechecks_snapshot_and_rejects_existing_output_path() {
         380,
         300,
         &[
+            (8, 8, 370, 40, (140, 130, 118)),
+            (8, 48, 370, 80, (140, 130, 118)),
             (8, 86, 370, 214, (140, 130, 118)),
             (50, 90, 210, 210, (18, 52, 125)),
         ],
@@ -1102,6 +1188,69 @@ fn attachment_rechecks_snapshot_and_rejects_existing_output_path() {
         .unwrap()
         .starts_with(b"\x89PNG\r\n\x1a\n"));
     assert_eq!(*_ocr.calls.lock().unwrap(), 1);
+}
+
+/// A chat whose last row is a photo at 1:01 PM, a view that shows only the
+/// text row and the photo row, and the row index of the photo.
+fn photo_scrolled_into_view(
+    api: &Desktop,
+    win: &WindowsAx<Desktop, DesktopClipboard, MockOcr>,
+) -> (String, i64) {
+    api.st
+        .lock()
+        .unwrap()
+        .transcripts
+        .get_mut(&20)
+        .unwrap()
+        .push_str("[A] [오후 1:01] 사진\r\n");
+    let page = win.read_messages(NAME, 50, 0, "").unwrap();
+    let snap = page["snapshotId"].as_str().unwrap().to_string();
+    let row = page["items"].as_array().unwrap().last().unwrap()["rowIndex"]
+        .as_i64()
+        .unwrap();
+    let mut st = api.st.lock().unwrap();
+    st.custom_frame = Some(make_frame(380, 300, &[(50, 90, 210, 210, (30, 80, 190))]));
+    st.selected_frame = Some(make_frame(
+        380,
+        300,
+        &[
+            (8, 48, 370, 80, (140, 130, 118)),
+            (8, 86, 370, 214, (140, 130, 118)),
+            (50, 90, 210, 210, (18, 52, 125)),
+        ],
+    ));
+    (snap, row)
+}
+
+#[test]
+fn attachment_row_is_bound_by_its_time_label_when_rows_are_out_of_view() {
+    let (api, _clip, ocr, win, dir) = setup();
+    let (snap, row) = photo_scrolled_into_view(&api, &win);
+    // The label left of the photo's bottom, in the twice-enlarged capture.
+    *ocr.lines.lock().unwrap() = vec![OcrLine {
+        text: "오후 1:01".into(),
+        x: 2.0 * 10.0,
+        y: 2.0 * 195.0,
+        width: 2.0 * 36.0,
+        height: 2.0 * 11.0,
+    }];
+    let out = dir.path().join("bound_by_label.png");
+    let res = win
+        .read_attachment(NAME, row, &snap, Some(out.to_str().unwrap()), false)
+        .unwrap();
+    assert_eq!(res["status"], "ok");
+    assert_eq!(res["width"], 160);
+    assert_eq!(res["height"], 120);
+    // Bound without a drag: the mock marks any mouse input as a drag.
+    assert!(!api.st.lock().unwrap().drag_selected);
+}
+
+#[test]
+fn attachment_row_without_time_label_is_not_guessed() {
+    let (api, _clip, _ocr, win, _dir) = setup();
+    let (snap, row) = photo_scrolled_into_view(&api, &win);
+    let res = win.read_attachment(NAME, row, &snap, None, false).unwrap();
+    assert_eq!(res["reason"], "attachment_position_not_verified");
 }
 
 #[test]
