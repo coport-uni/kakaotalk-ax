@@ -317,3 +317,13 @@ From the same test run, tracked separately:
 - Found while verifying this fix: `load_more` returned
   `user_input_active` after 61 s with no input, although it had loaded
   31 more rows.
+- Found while verifying this fix: one `read_attachment` run in the self
+  chat returned `attachment_position_not_verified` instead of
+  `click_target_obscured`. Probably the same drag end as issue #4, not
+  confirmed.
+- Found while verifying this fix: a KakaoTalk promotion balloon, an
+  untitled window owned by the main window, makes `open_room` return
+  `modal_dialog_present` even though the room opens.
+
+The verification results are in
+[`../verification/2026_12_17_read_attachment_clear_point.md`](../verification/2026_12_17_read_attachment_clear_point.md).
