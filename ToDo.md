@@ -73,3 +73,31 @@ Stage 2 progress, continued (2026-12-17): retry with the operator's hands off. `
 Stage 2 progress, continued (2026-12-17): regression set with the fixed binary. The 13 error paths give the same status and reason as v1.0.11 in the live test (e1 `room_not_in_exposed_list`, e2 and e5 `target_room_window_not_open`, e3 and e4 the `outcome_unknown` validation messages, e6 and e7 `failed` validation, e8 to e13 the five `*_unsupported` reasons, e14 rejected by the CLI); no message was sent. `search_messages` alternated fixed, v1.0.11, fixed, v1.0.11: fixed #1 `ok` 20 matches; v1.0.11 #1 `modal_dialog_present` (no modal left afterwards, `windows` lists only the self chat); fixed #2 `user_input_active` (operator idle 12 s before the call); v1.0.11 #2 `ok` 20 matches. Both binaries return `ok` with 20 matches, so the earlier `partial` was not caused by the fix. The response files were not saved (PowerShell `` overwrote ``, LP Q3); the console output is the record. Stage 2 is done except the photo saving checks, NOT VERIFIED (#4).
 
 Stage 3 notes (2026-12-17): `open_room` opened the room but returned `modal_dialog_present` because a KakaoTalk promotion balloon (an untitled window owned by the main window) was showing; Claude did not open or touch it, the operator closed it and the self chat window. A first `read_attachment` stopped with `user_input_active` while the operator did so. No window was left open; the main window was minimized again as before the tests. No message was sent and no message text is recorded here.
+
+## 2026-12-17 | Send one test message to the self chat (operator request)
+
+No code change. Text given by the operator, sent once with `require_self=true`; not recorded here.
+
+- [x] Restore the main window, open the self chat
+- [x] `send_message` once, check `send_result` and exactly one new row
+- [x] Close the window, minimize the main window again
+Result: `observed_in_ax` (`new_text_occurrence_and_empty_composer`), `nativeSendCalls: 1`, `send_result` the same; the text occurs 0 times before and once after. Window closed, main window minimized.
+GitHub issue: #6 (closed after the check).
+
+## 2026-12-17 | Fix the photo drag end (#4), then check room list scrolling on Windows
+
+Operator decisions: fix #4 first and verify a real photo save in the self chat only; then test room list scrolling with a diagnostic, without changing `kax`, and decide on implementing it afterwards. Waiting for the operator's approval of this plan.
+
+Part A, issue #4 (see LP R1, W4):
+- [ ] Branch `fix/photo-drag-dpi` from `fix/read-attachment-clear-point` (it needs the fix of #5)
+- [ ] Measure with no input: `D11_scrollbar_edge` in `claude_test/diag_selection` walks `WindowFromPoint` along the history's right edge and reports where `_EVA_CustomScrollCtrl` begins at 144 DPI; README row
+- [ ] Fix `PhotoLocator::selected`: drag end inset from the right edge becomes a named constant at 96 DPI, scaled by DPI, and checked against the measurement; no change to the `Win32Api` trait
+- [ ] Stage 1: `cargo test --locked` (record), clippy at or under 30, changed lines rustfmt-clean
+- [ ] Stage 2, self chat only: `read_attachment` on rows 10 and 11 with `output_path` in the scratch directory: `status: ok`, PNG signature, size equals `width` and `height`, what each PNG shows; `ocr=true` once; `output_path` omitted once; MCP `kakaotalk_ax_read_attachment` returns image content; 0 highlighted lines after; PNGs never committed
+- [ ] Verification record, commit, PR in the fork with `Closes #4`; restore KakaoTalk
+
+Part B, room list scrolling (new issue):
+- [ ] Read how Windows `rooms` reads the list (`room_controls`, `list_rows`) and how macOS `rooms(scroll=true)` pages, stops and restores
+- [ ] Diagnostic in `claude_test/`: wheel the main window's room list page by page, OCR each page, merge rows, detect the end, wheel back and check the first rows match the start; no room is opened, so nothing is marked read; README row
+- [ ] Write the result in `docs/design/`, then ask the operator whether to implement `rooms(scroll=true)` on Windows
+GitHub: part A plan posted on #4; part B is issue #7. Both wait for the operator's approval.
