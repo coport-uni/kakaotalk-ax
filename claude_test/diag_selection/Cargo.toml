@@ -1,0 +1,14 @@
+# One-off diagnostic for issue #2: which input clears the KakaoTalk
+# history selection on Windows. Not part of the kax build.
+[package]
+name = "diag_selection"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+kakaotalk-ax = { path = "../.." }
+serde_json = "1"
+
+# Keep this package out of any workspace lookup from the parent crate.
+[workspace]
