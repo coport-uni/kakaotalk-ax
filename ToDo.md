@@ -55,3 +55,5 @@ Target: issue #2, fix F6 with F4. Method and checks: `docs/design/read_attachmen
 - [ ] Stage 2, self chat: D10 point checked, D1 0 lines, `read_attachment` on both image rows with PNGs checked, `ocr=true` once, 0 lines after, regression set unchanged
 - [ ] Stage 3, the one-to-one room, read only: D10 point avoids the avatar before any click, `read_messages` and `read_attachment`, no new window, 0 lines after
 - [ ] Stage 4: KakaoTalk restored, verification record, PR in the fork with `Closes #2`
+
+Plan update (2026-12-17, operator): keep `cargo test --locked` as a record even though it runs on the mock. Stage 2 also checks saving the photo: `output_path` set, omitted and already existing; PNG signature and size against the response; what each PNG shows (single photo or one cell of a multi-photo row); MCP image content. PNGs stay in the scratch directory.

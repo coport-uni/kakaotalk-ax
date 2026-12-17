@@ -237,9 +237,11 @@ and calls are at least 3 s apart.
 **Stage 1, build and regression.** `cargo build --release` and
 `cargo build` of `claude_test/diag_selection`. The existing
 `cargo test --locked` suite runs unchanged as a regression check: 293
-passed, 0 failed. `cargo clippy --all-targets --locked` reports no more
-than the 30-warning baseline and none in changed lines. New tests on
-the mock `Win32Api` are not written.
+passed, 0 failed. It runs on the mock `Win32Api`, so it is kept as a
+record that nothing else broke, not as evidence that the fix works.
+`cargo clippy --all-targets --locked` reports no more than the
+30-warning baseline and none in changed lines. New tests on the mock
+`Win32Api` are not written.
 
 **Stage 2, the self chat.**
 
@@ -252,8 +254,26 @@ the mock `Win32Api` are not written.
    `read_attachment` on each: both return `status: ok` and an
    `imagePath`, and each PNG shows the photo. One of them again with
    `ocr=true`.
-4. A capture with no input after the calls: 0 highlighted lines.
-5. Regression: `read_messages` paging, `search_messages` and
+4. Saving the photo. `read_attachment` writes a PNG of the photo as
+   drawn in the chat window, cut from a `PrintWindow` capture; it does
+   not download the original file. Check:
+   - With `output_path` set to a new absolute path outside the
+     repository: the file exists there, starts with the PNG signature,
+     and its pixel size equals the `width` and `height` in the response.
+   - With `output_path` omitted: the temporary file named in
+     `imagePath` exists and is a PNG.
+   - With `output_path` set to a file that already exists: the call is
+     rejected with "output_path already exists" and the file is not
+     changed.
+   - Open each PNG and record what it shows: one photo or a cell of a
+     multi-photo row ("2 photos", "5 photos"), and its size against the
+     bubble on screen.
+   - Through MCP, `kakaotalk_ax_read_attachment` returns the image as
+     image content as well as `imagePath`, as the API reference says.
+   The PNGs hold the operator's photos: they stay in the session
+   scratch directory and are never committed.
+5. A capture with no input after the calls: 0 highlighted lines.
+6. Regression: `read_messages` paging, `search_messages` and
    `close_search`, `read_many`, and the 13 error paths of the live test
    give the same results as on 2026-12-17.
 
