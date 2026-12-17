@@ -1,6 +1,6 @@
 //! One-off diagnostic for coport-uni/kakaotalk-ax#2.
 //!
-//! Runs experiments D1 to D5 and D7 to D9 of
+//! Runs experiments D1 to D5 and D7 to D10 of
 //! `docs/design/read_attachment_selection_not_cleared.md` against an
 //! already open KakaoTalk chat window and prints one JSON line per
 //! experiment. Each experiment selects every history row with Ctrl+A,
@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use kakaotalk_ax::error::Result;
 use kakaotalk_ax::win32_api::Win32Api;
-use kakaotalk_ax::win32_attachment::selection_overlay;
+use kakaotalk_ax::win32_attachment::{selection_clear_point, selection_overlay};
 use kakaotalk_ax::win32_clipboard::{Clipboard, ForegroundGuard};
 use kakaotalk_ax::win32_engine::{ChatInfo, WindowsAx};
 use kakaotalk_ax::win32_image::Frame;
@@ -112,7 +112,7 @@ fn main() {
     }
 }
 
-const EXPERIMENTS: [(&str, Experiment); 10] = [
+const EXPERIMENTS: [(&str, Experiment); 11] = [
     ("probe", probe),
     ("D1_snapshot_after_copy", d1_snapshot),
     ("D2_posted_clear_selection", d2_posted),
@@ -123,6 +123,7 @@ const EXPERIMENTS: [(&str, Experiment); 10] = [
     ("D7_real_click_composer", d7_click_composer),
     ("D8_real_click_tinted_row", d8_click_tinted_row),
     ("D9_posted_click_tinted_row", d9_posted_click_tinted_row),
+    ("D10_clear_point", d10_clear_point),
 ];
 
 type Experiment =
@@ -446,5 +447,54 @@ fn tinted_row_click(
         "realInput": real_input,
         "after": watch(win, chat)?,
         "capture": save(&selected, dir, name),
+    }))
+}
+
+/// Half the length of each arm of the D10 marker, in pixels.
+const MARKER_ARM: usize = 12;
+
+/// Colour of the D10 marker, in the frame's blue, green, red order:
+/// pure red, which the chat theme never uses.
+const MARKER_COLOUR: (u8, u8, u8) = (0, 0, 255);
+
+/// D10: where would the fixed `after_copy` click? Selects everything,
+/// asks `selection_clear_point`, and saves the capture with the point
+/// marked. Sends no click, so the point can be checked first.
+fn d10_clear_point(
+    win: &Live,
+    chat: &ChatInfo,
+    guard: &mut ForegroundGuard<'_, Win32Live>,
+    dir: &Path,
+    name: &str,
+) -> Result<Value> {
+    let selected = select_all(win, chat, guard)?;
+    let selected_bands = selection_overlay(&selected);
+    let point = selection_clear_point(&selected, win.api.get_dpi_for_window(chat.hwnd));
+    let marked = match point {
+        Some((x, y)) => {
+            let (x, y) = (x as usize, y as usize);
+            selected
+                .fill(
+                    x.saturating_sub(MARKER_ARM),
+                    y,
+                    x + MARKER_ARM + 1,
+                    y + 1,
+                    MARKER_COLOUR,
+                )
+                .fill(
+                    x,
+                    y.saturating_sub(MARKER_ARM),
+                    x + 1,
+                    y + MARKER_ARM + 1,
+                    MARKER_COLOUR,
+                )
+        }
+        None => selected.clone(),
+    };
+    Ok(json!({
+        "bandsSelected": selected_bands.len(),
+        "linesSelected": tinted_lines(&selected_bands),
+        "point": point.map(|(x, y)| json!({"x": x, "y": y})),
+        "capture": save(&marked, dir, name),
     }))
 }
