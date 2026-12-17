@@ -24,7 +24,7 @@ conventions for Rust names, comments and docs, with the project's
 - [x] `docs/design/read_attachment_selection_not_cleared.md`
 - [x] RepoSetup §7 checks 1 to 6 — all as expected, output in PR #3
 - [ ] Disable the `Release` workflow in the fork
-- [ ] Visual Studio Build Tools, then `cargo test --locked` from PowerShell
+- [x] Visual Studio Build Tools, then `cargo test --locked` from PowerShell — installed by the operator; 293 passed, 1 ignored; clippy baseline 30 warnings recorded in CLAUDE.md
 - [x] Issue for the `read_attachment` failure in the fork — #2 (setup: #1)
 - [x] Commit, push and PR in the fork — de31131, PR #3 (not merged: open items below)
 

@@ -23,9 +23,13 @@ project and describes the tool itself.
 | App        | Official KakaoTalk PC, logged in, same desktop session    |
 | Hook tools | bash, jq, gh (see RepoSetup.md §6 Prerequisites)          |
 
-Run `cargo` from PowerShell, not Git Bash. Git Bash puts its own
-`/usr/bin/link` ahead of the MSVC `link.exe` on `PATH`, and every link
-step then fails with `link: extra operand`.
+`cargo` works from both PowerShell and Git Bash once the Build Tools
+are installed: `rustc` locates the Visual Studio linker itself, so
+`where.exe link` finding nothing is normal. Without the Build Tools,
+`rustc` falls back to whatever `link.exe` is on `PATH`, which in Git
+Bash is the GNU coreutils `link`, and every link step fails with the
+misleading `link: extra operand`. That message means the Build Tools
+are missing.
 
 ## Fork-Only Rule
 
@@ -71,16 +75,24 @@ The MIT CommLab style of CommonClaude §2 applies to Rust as follows.
 
 ## Linting and Tests
 
-Before any commit that touches Rust code, run these from PowerShell and
-keep the output for the PR (CommonClaude §5.1):
+Before any commit that touches Rust code, run these and keep the output
+for the PR (CommonClaude §5.1):
 
 ```powershell
-cargo clippy --all-targets --locked -- -D warnings
 cargo test --locked
+cargo clippy --all-targets --locked
 rustfmt --check --edition 2021 <each new or changed .rs file>
 ```
 
 These replace the `ruff` steps of CommonClaude §6 for Rust files.
+
+- `cargo test --locked` must pass. Baseline on 2026-12-17: 293 passed,
+  1 ignored.
+- `cargo clippy` must not report more warnings than before the change,
+  and none in the lines the change touches. Baseline on 2026-12-17 with
+  clippy 0.1.88: 30 distinct warnings, 19 in the library and 11 in
+  `tests/`. The original CI does not run clippy, so
+  `-- -D warnings` fails before any change and is not a gate yet.
 
 The original code was never run through `rustfmt`: on 2026-12-17, 37 of
 the 39 files in `src/` and `tests/` differed from `rustfmt` 1.8.0
