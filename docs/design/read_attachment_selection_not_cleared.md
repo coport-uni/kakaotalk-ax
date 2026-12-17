@@ -309,3 +309,11 @@ From the same test run, tracked separately:
 - `send_message` input validation errors report `outcome_unknown`.
 - A call right after a failed `read_attachment` can return
   `user_input_active`.
+- Found while verifying this fix, issue #4: `PhotoLocator::selected`
+  ends its drag at `frame.width - 20`, which is not scaled by DPI. At
+  144 DPI that point is on the history's scroll bar window, so
+  `read_attachment` stops with `click_target_obscured` right after the
+  selection is cleared. Recorded only, by the operator's decision.
+- Found while verifying this fix: `load_more` returned
+  `user_input_active` after 61 s with no input, although it had loaded
+  31 more rows.
