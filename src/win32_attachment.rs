@@ -200,26 +200,41 @@ pub fn selected_ranges(clean: &Frame, selected: &Frame) -> Vec<(usize, usize)> {
     bands.into_iter().filter(|(a, b)| b - a >= 12).collect()
 }
 
+/// Brightness ratio KakaoTalk applies to a selected history row: a
+/// selected pixel is the unselected one times this ratio.
+const SELECTION_TINT_RATIO: f64 = 0.682;
+
+/// Largest per-channel difference still counted as the selection tint.
+const SELECTION_TINT_TOLERANCE: i32 = 2;
+
+/// Column of the history control that holds the plain row background.
+/// It sits in the left margin, which a selection never tints.
+const SELECTION_BACKGROUND_X: usize = 3;
+
+/// The colour a background pixel takes when its row is selected.
+fn selection_tint(background: (u8, u8, u8)) -> (i32, i32, i32) {
+    let tint = |channel: u8| (channel as f64 * SELECTION_TINT_RATIO).round() as i32;
+    (tint(background.0), tint(background.1), tint(background.2))
+}
+
+fn is_selection_tint(pixel: (u8, u8, u8), tint: (i32, i32, i32)) -> bool {
+    (pixel.0 as i32 - tint.0).abs() <= SELECTION_TINT_TOLERANCE
+        && (pixel.1 as i32 - tint.1).abs() <= SELECTION_TINT_TOLERANCE
+        && (pixel.2 as i32 - tint.2).abs() <= SELECTION_TINT_TOLERANCE
+}
+
 pub fn selection_overlay(frame: &Frame) -> Vec<(usize, usize)> {
     let mut bands: Vec<(usize, usize)> = Vec::new();
     for y in 0..frame.height {
-        let bg = frame.pixel(3, y);
+        let bg = frame.pixel(SELECTION_BACKGROUND_X, y);
         if bg.0.max(bg.1).max(bg.2) < 28 {
             continue;
         }
-        let exp = (
-            (bg.0 as f64 * 0.682).round() as i32,
-            (bg.1 as f64 * 0.682).round() as i32,
-            (bg.2 as f64 * 0.682).round() as i32,
-        );
+        let exp = selection_tint(bg);
         let mut matches = 0usize;
         let mut x = 12usize;
         while x < frame.width.saturating_sub(20) {
-            let p = frame.pixel(x, y);
-            if (p.0 as i32 - exp.0).abs() <= 2
-                && (p.1 as i32 - exp.1).abs() <= 2
-                && (p.2 as i32 - exp.2).abs() <= 2
-            {
+            if is_selection_tint(frame.pixel(x, y), exp) {
                 matches += 1;
             }
             x += 3;
@@ -236,6 +251,90 @@ pub fn selection_overlay(frame: &Frame) -> Vec<(usize, usize)> {
         bands.push((y, y + 1));
     }
     bands.into_iter().filter(|(a, b)| b - a >= 12).collect()
+}
+
+/// The clearing click used before `selection_clear_point`: the left
+/// margin near the bottom edge. KakaoTalk ignores it on hosts where the
+/// rows start further right, so it is only a last resort.
+const LEGACY_CLEAR_X: i32 = 5;
+const LEGACY_CLEAR_BOTTOM_OFFSET: i32 = 8;
+
+/// Half the side of the square around a clearing point that must be
+/// tint only, in pixels at 96 DPI. It keeps the point off bubbles,
+/// links, avatars and text, which are never drawn in the tinted
+/// background colour.
+const CLEAR_PATCH_HALF_SIDE: f64 = 4.0;
+
+/// How far right of the start of the tint the search begins, in pixels
+/// at 96 DPI, so that the point is not on the tint's anti-aliased edge.
+const CLEAR_START_INSET: f64 = 6.0;
+
+/// How far right of the start of the tint the search goes, in pixels at
+/// 96 DPI. The plain strip between the row edge and the first bubble or
+/// avatar is narrower than this.
+const CLEAR_SEARCH_WIDTH: f64 = 120.0;
+
+/// Find a point inside a selected history row where a click clears the
+/// selection.
+///
+/// KakaoTalk ignores clicks in the margin left of its rows, which is
+/// where the old clearing click at `x = 5` landed. A click on the row
+/// itself clears the selection. The point returned lies on a square of
+/// plain tinted background, so it is not on a bubble, link, avatar or
+/// button that a click would open.
+///
+/// Returns `None` when no selected row has such a square, for example
+/// when nothing is selected.
+pub fn selection_clear_point(frame: &Frame, dpi: u32) -> Option<(i32, i32)> {
+    let scale = (if dpi == 0 { 96 } else { dpi }) as f64 / 96.0;
+    let half = (CLEAR_PATCH_HALF_SIDE * scale).round() as usize;
+    let inset = (CLEAR_START_INSET * scale).round() as usize;
+    let search = (CLEAR_SEARCH_WIDTH * scale).round() as usize;
+
+    let tint_at = |y: usize| selection_tint(frame.pixel(SELECTION_BACKGROUND_X, y));
+    let patch_is_tint = |cx: usize, cy: usize| {
+        (cy - half..=cy + half).all(|y| {
+            let tint = tint_at(y);
+            (cx - half..=cx + half).all(|x| is_selection_tint(frame.pixel(x, y), tint))
+        })
+    };
+
+    // Adjacent selected rows merge into one band, and its middle line can
+    // fall on the untinted gap between two rows. Try lines from the
+    // middle outwards, one patch apart.
+    let step = 2 * half + 1;
+    for &(top, bottom) in selection_overlay(frame).iter().rev() {
+        if bottom - top <= 2 * half {
+            continue;
+        }
+        let (low, high) = (top + half, bottom - half - 1);
+        let middle = (top + bottom) / 2;
+        let lines = (0..)
+            .map(|i: usize| i.div_ceil(2) * step)
+            .take_while(|&offset| middle >= low + offset || middle + offset <= high)
+            .enumerate()
+            .filter_map(|(i, offset)| {
+                if i % 2 == 0 {
+                    middle.checked_add(offset).filter(|&y| y <= high)
+                } else {
+                    middle.checked_sub(offset).filter(|&y| y >= low)
+                }
+            });
+        for y in lines {
+            let tint = tint_at(y);
+            let Some(start) = (SELECTION_BACKGROUND_X + 1..frame.width)
+                .find(|&x| is_selection_tint(frame.pixel(x, y), tint))
+            else {
+                continue;
+            };
+            let first = (start + inset).max(half);
+            let last = (start + search).min(frame.width.saturating_sub(half + 1));
+            if let Some(x) = (first..=last).find(|&x| patch_is_tint(x, y)) {
+                return Some((x as i32, y as i32));
+            }
+        }
+    }
+    None
 }
 
 pub fn scrollbar_edge(frame: &Frame, dpi: u32) -> Option<&'static str> {
@@ -270,13 +369,26 @@ pub fn scrollbar_edge(frame: &Frame, dpi: u32) -> Option<&'static str> {
     None
 }
 
+/// What an attempt to clear the history selection did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SelectionClear {
+    /// Clicked a point inside a selected row (`selection_clear_point`).
+    RowClicked,
+    /// No point inside a selected row was found, so the older margin
+    /// sequence of `Win32Api::clear_selection` was sent instead.
+    MarginFallback,
+    /// Nothing was sent, because the chat window was not in the
+    /// foreground or its history control was gone.
+    Skipped,
+}
+
 /// Callbacks required by `PhotoLocator` to interact with the chat history list.
 pub trait PhotoLocatorHost<A: Win32Api> {
     fn api(&self) -> &A;
     fn chat_hwnd(&self) -> usize;
     fn history_hwnd(&self) -> usize;
     fn arm_history(&self, guard: &mut ForegroundGuard<'_, A>) -> Result<()>;
-    fn after_copy(&self, guard: &mut ForegroundGuard<'_, A>) -> Result<()>;
+    fn after_copy(&self, guard: &mut ForegroundGuard<'_, A>) -> Result<SelectionClear>;
     fn copied_selection(&self, guard: &mut ForegroundGuard<'_, A>) -> Result<String>;
 }
 
@@ -313,13 +425,21 @@ impl<'a, 'b, 'g, A: Win32Api, H: PhotoLocatorHost<A>> PhotoLocator<'a, 'b, 'g, A
         if selection_overlay(&frame).is_empty() {
             return Ok(frame);
         }
-        self.host.after_copy(self.guard)?;
+        if self.host.after_copy(self.guard)? == SelectionClear::Skipped {
+            return Err(KaxError::blocked("foreground_changed"));
+        }
         let frame = self.view()?;
         if selection_overlay(&frame).is_empty() {
             return Ok(frame);
         }
-        self.guard
-            .click(self.host.history_hwnd(), 5, frame.height as i32 - 8)?;
+        // Second attempt with real input. The margin point is kept only
+        // for a frame with no plain tinted patch to click.
+        let dpi = self.host.api().get_dpi_for_window(self.host.chat_hwnd());
+        let (x, y) = selection_clear_point(&frame, dpi).unwrap_or((
+            LEGACY_CLEAR_X,
+            frame.height as i32 - LEGACY_CLEAR_BOTTOM_OFFSET,
+        ));
+        self.guard.click(self.host.history_hwnd(), x, y)?;
         let found = until(
             || {
                 let pic = self.view().ok()?;

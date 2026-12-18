@@ -29,3 +29,75 @@ conventions for Rust names, comments and docs, with the project's
 - [x] Commit, push and PR in the fork — de31131, PR #3 (not merged: open items below)
 
 Operator decision (2026-12-17): no releases for now. Keep Actions inactive in the fork; if Actions are enabled later, disable the `Release` workflow first.
+
+## 2026-12-17 | Diagnose the read_attachment selection failure (#2)
+
+Target: issue #2, experiments of `docs/design/read_attachment_selection_not_cleared.md` §5. Method: `claude_test/diag_selection`, a one-off program on the `kax` library, run on the self chat only with the operator hands off. Purpose: find which of H1 to H4 holds and pick a fix. The operator approved in chat. Implementing the fix is not part of this entry.
+
+- [x] Branch `diag/read-attachment-selection` from `chore/commonclaude-setup`
+- [x] `claude_test/diag_selection` with `probe`, D1 to D5 and D7 to D9, listed in `claude_test/README.md`
+- [x] Run each experiment in a freshly reopened chat window — every clearing path clicks at x = 5, where no row is drawn; a click inside a highlighted row clears it within 100 ms, real or posted; Escape closes the chat window
+- [ ] D6 at 100 % scaling — not run, needs the display setting changed; low priority now that the cause is known
+- [x] Results in the design note §5 and on issue #2, fix F6 chosen — 7028149
+- [x] Restore KakaoTalk: windows closed, main window minimized again
+- [x] `cargo test --locked` after adding the package: 293 passed, unchanged
+
+## 2026-12-17 | Fix the read_attachment clearing point (#2) — plan
+
+Target: issue #2, fix F6 with F4. Method and checks: `docs/design/read_attachment_selection_not_cleared.md` §7. Operator decisions: real-environment verification only, no new tests on the mock `Win32Api`; stage 3 in the operator's one-to-one room with one friend (named in chat, not recorded here). Waiting for the operator's approval of this plan.
+
+- [x] Branch `fix/read-attachment-clear-point` from `diag/read-attachment-selection`
+- [x] `selection_clear_point` in `src/win32_attachment.rs` — tint constants named, lines tried from the band middle outwards; not committed until verified
+- [x] `after_copy` clicks that point with posted messages, falls back to `clear_selection`, reports a skip — returns `SelectionClear`; `clean_view` turns `Skipped` into `foreground_changed`
+- [x] `clean_view` clicks that point with real input, falls back to `(5, height - 8)`
+- [x] `D10_clear_point` in `claude_test/diag_selection`, README row
+- [x] Stage 1: release build, existing `cargo test --locked` 293 passed, clippy at or under 30 warnings — 293 passed, 0 failed, 1 ignored; library 19 warnings and 27 distinct locations, same as before the change; changed lines match rustfmt
+- [ ] Stage 2, self chat (in progress): D10 point checked, D1 0 lines, `read_attachment` on both image rows with PNGs checked, `ocr=true` once, 0 lines after, regression set unchanged
+- [x] Stage 3, the one-to-one room, read only: D10 point avoids the avatar before any click, `read_messages` and `read_attachment`, no new window, 0 lines after — D10 (547, 788) on plain tint left of the operator's bubble, avatar and name outside every band; `read_messages` ok twice, 0 lines after (it also cleared the selection D10 left); the one attachment row is an emoticon, so `read_attachment` returned `attachment_row_required` before any input (correct); room closed, room search cleared
+- [x] Stage 4: KakaoTalk restored, verification record, PR in the fork with `Closes #2` — docs/verification/2026_12_17_read_attachment_clear_point.md, commits 3f80c72, 5226df5, 6a199e2, PR #5 (base `chore/commonclaude-setup`), comments on #2 and #4; not to be merged while photo saving is NOT VERIFIED
+
+Plan update (2026-12-17, operator): keep `cargo test --locked` as a record even though it runs on the mock. Stage 2 also checks saving the photo: `output_path` set, omitted and already existing; PNG signature and size against the response; what each PNG shows (single photo or one cell of a multi-photo row); MCP image content. PNGs stay in the scratch directory.
+
+Stage 2 progress (2026-12-17): D10 marked (475, 453), on plain tint left of the bubble; D1 with the fixed library 0 highlighted lines (906 before); fixed `read_messages` then a capture with no input, 0 lines; `load_more` brought image rows 10 and 11 into the snapshot. The four `read_attachment` runs stopped with `user_input_active` twice and `click_target_obscured` twice, because the Windows Start menu, not opened by Claude, covered the chat window; not yet judged. Separate finding: `load_more` returned `user_input_active` after 61 s with no input, although it had loaded 31 more rows.
+
+Stage 2 progress, continued (2026-12-17): the Start menu was closed with Escape after checking that the foreground was `SearchHost`, so the chat window got the key's focus back unchanged. `read_attachment` on row 10 then still returned `click_target_obscured`. Cause found: `PhotoLocator::selected` ends its drag at `(frame.width - 20, bottom)`; at 144 DPI that is client x 878, and `WindowFromPoint` there returns the history's scroll bar child `_EVA_CustomScrollCtrl` (client x 859 is still the list). The fixed offset of 20 px is not scaled by DPI. This is a second, pre-existing fault on the same path, reached now that `clean_view` succeeds. Then the self chat window was found closed with no `kax` call in between; testing paused to ask the operator.
+
+Stage 2 progress, continued (2026-12-17): the operator closed the self chat window. Operator decision: record the scroll bar fault only (issue #4, design note §8), so the photo saving checks stay NOT VERIFIED on this host. Checked with the fixed binary: `output_path` naming an existing file is rejected ("output_path already exists") and the file is unchanged; `read_messages` paging 5 + 5 with the same `snapshotId`; `close_search` ok; `read_many` 1 of 1, `parallel: false`; a capture after these calls shows 0 highlighted lines. `search_messages` returned `partial` / `search_result_not_observed` (5 matches in 11 rows), unlike `ok` / `result_limit` on 41 rows in the live test; the comparison runs against v1.0.11 were all stopped by `user_input_active` (operator input 16 ms before a check), so it is not yet known whether this differs from v1.0.11. Paused.
+
+Stage 2 progress, continued (2026-12-17): at the operator's request, tried `read_attachment` with `output_path` in an operator folder outside the repository. It did not reach the photo: `load_more` and `read_messages` stopped with `clipboard_backup_failed` because the clipboard held an `EnterpriseDataProtectionId` format next to the text, which `kax` cannot back up and restore. This is `kax` protecting the clipboard, unrelated to the fix. No file was written to the folder. Waiting for the operator to replace or clear the clipboard. Expected even then: the stop at the drag end of issue #4, which comes before the file is written.
+
+Stage 2 progress, continued (2026-12-17): the operator cleared the clipboard. The retry into the operator folder still did not reach the photo: the self chat window was closed again, so `load_more` and `read_messages` returned `target_room_window_not_open`; reopening it with `open_room` returned `user_input_active` (operator input 31 ms before the next check). No file was written to the folder. Waiting for the operator to keep hands off for one run.
+
+Stage 2 progress, continued (2026-12-17): retry with the operator's hands off. `open_room` ok; `load_more` returned `user_input_active` (no operator input known; idle read 93 ms right after the call, which may be `kax`'s own synthetic input), so the snapshot had 11 rows; `read_messages` ok, image row 10. `read_attachment` on row 10 with `output_path` in the operator folder returned `attachment_position_not_verified`: the locator scrolled the history and matched row 10 to no photo. No file was written. A capture with no input afterwards shows the view back at the bottom and 0 highlighted bands, so `clean_view` cleared the selection on every scroll step and the `attachment_selection_not_cleared` stop of #2 did not occur. Likely the same drag end on the scroll bar as #4 (a drag that ends there selects nothing), but not confirmed: this run did not report `click_target_obscured`.
+
+Stage 2 progress, continued (2026-12-17): regression set with the fixed binary. The 13 error paths give the same status and reason as v1.0.11 in the live test (e1 `room_not_in_exposed_list`, e2 and e5 `target_room_window_not_open`, e3 and e4 the `outcome_unknown` validation messages, e6 and e7 `failed` validation, e8 to e13 the five `*_unsupported` reasons, e14 rejected by the CLI); no message was sent. `search_messages` alternated fixed, v1.0.11, fixed, v1.0.11: fixed #1 `ok` 20 matches; v1.0.11 #1 `modal_dialog_present` (no modal left afterwards, `windows` lists only the self chat); fixed #2 `user_input_active` (operator idle 12 s before the call); v1.0.11 #2 `ok` 20 matches. Both binaries return `ok` with 20 matches, so the earlier `partial` was not caused by the fix. The response files were not saved (PowerShell `` overwrote ``, LP Q3); the console output is the record. Stage 2 is done except the photo saving checks, NOT VERIFIED (#4).
+
+Stage 3 notes (2026-12-17): `open_room` opened the room but returned `modal_dialog_present` because a KakaoTalk promotion balloon (an untitled window owned by the main window) was showing; Claude did not open or touch it, the operator closed it and the self chat window. A first `read_attachment` stopped with `user_input_active` while the operator did so. No window was left open; the main window was minimized again as before the tests. No message was sent and no message text is recorded here.
+
+## 2026-12-17 | Send one test message to the self chat (operator request)
+
+No code change. Text given by the operator, sent once with `require_self=true`; not recorded here.
+
+- [x] Restore the main window, open the self chat
+- [x] `send_message` once, check `send_result` and exactly one new row
+- [x] Close the window, minimize the main window again
+Result: `observed_in_ax` (`new_text_occurrence_and_empty_composer`), `nativeSendCalls: 1`, `send_result` the same; the text occurs 0 times before and once after. Window closed, main window minimized.
+GitHub issue: #6 (closed after the check).
+
+## 2026-12-17 | Fix the photo drag end (#4), then check room list scrolling on Windows
+
+Operator decisions: fix #4 first and verify a real photo save in the self chat only; then test room list scrolling with a diagnostic, without changing `kax`, and decide on implementing it afterwards. Waiting for the operator's approval of this plan.
+
+Part A, issue #4 (see LP R1, W4):
+- [ ] Branch `fix/photo-drag-dpi` from `fix/read-attachment-clear-point` (it needs the fix of #5)
+- [ ] Measure with no input: `D11_scrollbar_edge` in `claude_test/diag_selection` walks `WindowFromPoint` along the history's right edge and reports where `_EVA_CustomScrollCtrl` begins at 144 DPI; README row
+- [ ] Fix `PhotoLocator::selected`: drag end inset from the right edge becomes a named constant at 96 DPI, scaled by DPI, and checked against the measurement; no change to the `Win32Api` trait
+- [ ] Stage 1: `cargo test --locked` (record), clippy at or under 30, changed lines rustfmt-clean
+- [ ] Stage 2, self chat only: `read_attachment` on rows 10 and 11 with `output_path` in the scratch directory: `status: ok`, PNG signature, size equals `width` and `height`, what each PNG shows; `ocr=true` once; `output_path` omitted once; MCP `kakaotalk_ax_read_attachment` returns image content; 0 highlighted lines after; PNGs never committed
+- [ ] Verification record, commit, PR in the fork with `Closes #4`; restore KakaoTalk
+
+Part B, room list scrolling (new issue):
+- [ ] Read how Windows `rooms` reads the list (`room_controls`, `list_rows`) and how macOS `rooms(scroll=true)` pages, stops and restores
+- [ ] Diagnostic in `claude_test/`: wheel the main window's room list page by page, OCR each page, merge rows, detect the end, wheel back and check the first rows match the start; no room is opened, so nothing is marked read; README row
+- [ ] Write the result in `docs/design/`, then ask the operator whether to implement `rooms(scroll=true)` on Windows
+GitHub: part A plan posted on #4; part B is issue #7. Both wait for the operator's approval.

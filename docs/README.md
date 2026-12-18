@@ -6,7 +6,8 @@ RepoSetup.md §5). Documents written here are in English.
 | Path                                                   | About                    | Type                 | Source   | Revision | Added      |
 |--------------------------------------------------------|--------------------------|----------------------|----------|----------|------------|
 | `verification/2026_12_17_windows_live_test.md`         | kax 1.0.11 on Windows    | Verification record  | In-house | 1        | 2026-12-17 |
-| `design/read_attachment_selection_not_cleared.md`      | Windows `read_attachment` failure | Analysis and fix plan | In-house | 1   | 2026-12-17 |
+| `design/read_attachment_selection_not_cleared.md`      | Windows `read_attachment` failure | Analysis and fix plan | In-house | 2   | 2026-12-17 |
+| `verification/2026_12_17_read_attachment_clear_point.md` | Live check of the fix for #2 | Verification record | In-house | 1    | 2026-12-17 |
 
 `reference/` is empty. The project's own API reference stays at
 `skills/kakaotalk-ax/references/ax-api.md`.
