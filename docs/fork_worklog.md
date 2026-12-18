@@ -2,23 +2,22 @@
 
 What this fork of `HyunSeob/kakaotalk-ax` has changed so far, why, and how each change was
 checked. The detailed evidence is in the records under [`verification/`](verification/) and
-[`design/`](design/). This page is the summary. All work happened on 2026-12-17 on one
-Windows host. Rooms and people are written as `<self>` (the operator's own chat) and
+[`design/`](design/). This page is the summary. All work happened on 2026-12-17 and
+2026-12-18 on one Windows host. Rooms and people are written as `<self>` (the operator's own chat) and
 `<friend>`. No names, room titles or message text are recorded.
 
 ## At a Glance
 
-| Area | State on 2026-12-17 |
+| Area | State on 2026-12-18 |
 |---|---|
-| Fork setup with CommonClaude | Done; PR #3 open, waiting for RepoSetup checks 7 to 10 in a new session |
-| `read_attachment` could not clear the selection (#2) | Fixed and checked live; PR #5 open |
-| Photos could not be read or saved on Windows (#4) | Fixed and checked live; PR #8 open |
+| Fork setup with CommonClaude | PR #3 merged; RepoSetup checks 7 to 10 still open |
+| `read_attachment` could not clear the selection (#2) | Fixed and checked live; PR #5 merged |
+| Photos could not be read or saved on Windows (#4) | Fixed and checked live; PR #8 merged |
 | Sending to the self chat with the fixed binary (#6) | Checked live; one message sent; issue closed |
-| Connecting `kax` to Claude, Quick Start in the README (#9) | This change |
+| Connecting `kax` to Claude, Quick Start in the README (#9) | Checked with Claude Code, its VS Code extension and Claude Desktop; PR #10 |
 | Scrolling the room list on Windows (#7) | Not started; waiting for the operator |
 
-The pull requests are stacked and must be merged in order: #3, then #5, then #8, then the PR
-for #9. The original repository received no issue, commit, pull request or comment.
+The pull requests were stacked and merged into `main` in order: #3, #5, #8, then #10. The original repository received no issue, commit, pull request or comment.
 
 ## Host
 
@@ -57,7 +56,8 @@ Record: [`verification/2026_12_17_windows_live_test.md`](verification/2026_12_17
   hiding the MSVC linker, PowerShell variable names ignoring case, and `rustfmt --check`
   on standard input always exiting 0.
 
-Not yet verified: RepoSetup §7 checks 7 to 10 need a new Claude Code session.
+Not yet verified: RepoSetup §7 checks 7 to 10 need a new Claude Code session. The operator
+approved merging with them open.
 
 ## 3. Selection Left Behind by `read_attachment` (#2, PR #5)
 
@@ -127,6 +127,20 @@ folder so that the operator's own Claude settings were not touched:
 - The skill folder copied as written.
 
 The README image is that output, with the user folder masked.
+
+On 2026-12-18 the same steps were done for real on the host:
+
+- **Claude Code:** `claude mcp get` reported `√ Connected`, and a running session listed the
+  skill right after the copy.
+- **VS Code extension:** `/mcp` showed the server as Connected.
+- **Claude Desktop (Microsoft Store build):** it read the server from
+  `%APPDATA%\Claude\claude_desktop_config.json`, and its log shows "Server started and
+  connected successfully" and a `tools/list` reply. The operator handled the skill upload and
+  reported that it works.
+- **A send through MCP:** at the operator's request, one message went to `<self>` from Claude
+  Code. The result was `observed_in_ax` with `nativeSendCalls: 1`.
+
+The whole README is now in English, by the operator's decision.
 
 ## Open Items
 

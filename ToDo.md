@@ -145,4 +145,16 @@ Plan update (2026-12-18, operator): the README must always be written in English
 
 - [x] Translate every Korean section of `README.md` into English; keep commands, links, tool names and the original install sections, and mark those as installing the original release — the summary and 8 sections; the ax-api reference and the skill are marked as written in Korean
 - [x] Check that no Korean remains except literal app strings, that every link resolves, and that no fact changed in translation — only `나와의 채팅`, quoted and explained; 8 relative links resolve; same URLs and the same 18 tool names as before; limits and reason codes present
-- [ ] Commit and push to `docs/readme-claude-connect`; update the PR #10 body
+- [x] Commit and push to `docs/readme-claude-connect`; update the PR #10 body — 923c349
+
+Plan update (2026-12-18, operator): merge PRs #3, #5, #8 and #10 into `main`, after verifying PR #10's open items on this host. RepoSetup checks 7 to 10 of PR #3 stay open, and the operator accepted that.
+
+- [x] Install `kax` for real with `cargo install --path . --locked` (`%USERPROFILE%\.cargo\bin\kax.exe`, not there before) — `kax 1.0.11`, `kax status` ok
+- [x] Register it with Claude Code (`--scope user`), copy the skill to `%USERPROFILE%\.claude\skills\kakaotalk-ax`, `claude mcp list`; the operator checks `/mcp` in a new VS Code extension session
+- [x] Claude Desktop: back up `claude_desktop_config.json` to the scratchpad, add the server, restart, check the MCP log; the skill upload is in the app's UI
+- [x] Record the results in PR #10 and the work log
+- [x] Merge in order with merge commits, moving each base to `main`; check that no workflow ran; tick ToDo — #3 7d55fe8, #5 1cdf202, #8 806e9b5, 0 workflow runs; #10 last, with this commit
+
+Progress (2026-12-18): settings backed up to the scratchpad (`backup_20261218`). Registered with Claude Code using the extension's bundled `claude.exe` (no `claude` on `PATH`): `claude mcp get` shows `Scope: User config`, `Status: √ Connected`. Skill copied (3 files). This running session listed the `kakaotalk-ax` skill right after the copy, with no restart. Claude Desktop is the Microsoft Store build, is running, and reads `%APPDATA%\Claude\claude_desktop_config.json` (no `mcpServers` yet, written by the app today). Editing it while the app runs could be overwritten, so this waits for the operator to quit the app. Skill zip for the upload: `kakaotalk-ax-skill-upload.zip` in the scratchpad.
+
+Progress (2026-12-18): the operator's `/mcp` view in the VS Code extension shows `kakaotalk-ax` under User as Connected. At the operator's request, one message was sent to `<self>` through the MCP tools of this session: `open` ok with `isSelf: true`, `send` `observed_in_ax`, `nativeSendCalls: 1`. `close` was blocked once by `user_input_active`; on the retry the window was already closed. With Claude Desktop quit, `mcpServers` was added to its config file, every other key unchanged. Waiting for the operator to start the app and upload the skill.
