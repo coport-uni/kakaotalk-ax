@@ -1,0 +1,4 @@
+[submodule "external/commonclaude"]
+	path = external/commonclaude
+	url = https://github.com/coport-uni/CommonClaude
+	branch = main
