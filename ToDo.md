@@ -130,3 +130,31 @@ Progress (2026-12-17):
 - (2) `after_copy` no longer stops on the guard check (posted messages only); `restore` wheels back with `wheel_unchecked`. Tests: `selection_is_cleared_even_when_user_input_follows_the_copy`, `attachment_search_stopped_by_user_input_restores_the_scroll_position`. All three new tests fail on the pre-fix copy and pass now.
 - (1) The drag fallback, `selected()`, `drag_end_x` and `DRAG_END_RIGHT_INSET` are removed. `time_label_offsets` OCRs the view once (enlarged twice) and keeps the band offsets at which every labelled band shows a row with that `timeText`; `ClockTime::parse` accepts a label alone, with the colon optional after a 오전/오후/AM/PM marker. Offline OCR of the D14 capture read `오후 1:51`, `오후 2:48`, `오후 2:49` and `오후 250`; a label beside a text bubble merged with the bubble text and is ignored. Tests: two in `tests/win32_rows.rs` for the offsets, one for `ClockTime`, two in `tests/win32_operations.rs`; the old success test now shows every row's band.
 - Stage 1: 305 passed, 1 ignored; clippy 19 + 11 = 30, none on changed lines; no rustfmt change on changed lines.
+
+## 2026-12-17 | README Quick Start for connecting kax to Claude, and a record of the fork's work
+
+- [x] Check every connection step against the official Claude Code and Claude Desktop docs and `claude mcp add --help`: MCP registration, skill location, Desktop config file, and why a claude.ai web connector cannot run a local stdio server — code.claude.com mcp, setup and skills pages, modelcontextprotocol.io local servers page, support.claude.com skills and custom connectors
+- [x] Branch `docs/readme-claude-connect` from `fix/photo-drag-dpi` (the docs describe the fixes in PR #8); gh issue — #9
+- [x] `README.md`: a Quick Start near the top for this fork on Windows: prerequisites, clone with submodules, `cargo install --path . --locked`, `kax status`, then connect to Claude Code (`claude mcp add`, skill folder) and Claude Desktop (config file), why the claude.ai web connector does not fit, and the safety notes (opening a room marks it read, hands off during calls, approve sends). Keep the original sections; add a link to the work record — in English (operator), image of terminal output only in `docs/media/quickstart_terminal.png` (operator)
+- [x] `docs/fork_worklog.md`: what the fork has done so far: setup, issues and PRs with their state, causes found, fixes, verification results, open items; links to the verification records; no names, room names or message text
+- [x] `docs/README.md`: add the new document's row
+- [x] Verify: run the Quick Start commands from a fresh clone in the scratchpad (install into a scratch root, `kax status`); register the server with local scope in a scratch folder, check `claude mcp get`, remove that entry; check every claim in the worklog against the ToDo, PRs and records — fresh clone built in 53 s, `kax build` built, `kax status` ok; registration done with a scratch user folder instead (operator settings untouched, nothing to remove), `claude mcp list` `√ Connected`; links resolve
+- [x] Commit, push, PR (base `fix/photo-drag-dpi`) with the verification output — 04601ae, PR #10; NOT VERIFIED: Claude Desktop (2b) and the VS Code extension listing, not run on this host
+
+Plan update (2026-12-18, operator): the README must always be written in English. Translate the whole `README.md`, including the original Korean sections, in PR #10.
+
+- [x] Translate every Korean section of `README.md` into English; keep commands, links, tool names and the original install sections, and mark those as installing the original release — the summary and 8 sections; the ax-api reference and the skill are marked as written in Korean
+- [x] Check that no Korean remains except literal app strings, that every link resolves, and that no fact changed in translation — only `나와의 채팅`, quoted and explained; 8 relative links resolve; same URLs and the same 18 tool names as before; limits and reason codes present
+- [x] Commit and push to `docs/readme-claude-connect`; update the PR #10 body — 923c349
+
+Plan update (2026-12-18, operator): merge PRs #3, #5, #8 and #10 into `main`, after verifying PR #10's open items on this host. RepoSetup checks 7 to 10 of PR #3 stay open, and the operator accepted that.
+
+- [x] Install `kax` for real with `cargo install --path . --locked` (`%USERPROFILE%\.cargo\bin\kax.exe`, not there before) — `kax 1.0.11`, `kax status` ok
+- [x] Register it with Claude Code (`--scope user`), copy the skill to `%USERPROFILE%\.claude\skills\kakaotalk-ax`, `claude mcp list`; the operator checks `/mcp` in a new VS Code extension session
+- [x] Claude Desktop: back up `claude_desktop_config.json` to the scratchpad, add the server, restart, check the MCP log; the skill upload is in the app's UI
+- [x] Record the results in PR #10 and the work log
+- [x] Merge in order with merge commits, moving each base to `main`; check that no workflow ran; tick ToDo — #3 7d55fe8, #5 1cdf202, #8 806e9b5, 0 workflow runs; #10 last, with this commit
+
+Progress (2026-12-18): settings backed up to the scratchpad (`backup_20261218`). Registered with Claude Code using the extension's bundled `claude.exe` (no `claude` on `PATH`): `claude mcp get` shows `Scope: User config`, `Status: √ Connected`. Skill copied (3 files). This running session listed the `kakaotalk-ax` skill right after the copy, with no restart. Claude Desktop is the Microsoft Store build, is running, and reads `%APPDATA%\Claude\claude_desktop_config.json` (no `mcpServers` yet, written by the app today). Editing it while the app runs could be overwritten, so this waits for the operator to quit the app. Skill zip for the upload: `kakaotalk-ax-skill-upload.zip` in the scratchpad.
+
+Progress (2026-12-18): the operator's `/mcp` view in the VS Code extension shows `kakaotalk-ax` under User as Connected. At the operator's request, one message was sent to `<self>` through the MCP tools of this session: `open` ok with `isSelf: true`, `send` `observed_in_ax`, `nativeSendCalls: 1`. `close` was blocked once by `user_input_active`; on the retry the window was already closed. With Claude Desktop quit, `mcpServers` was added to its config file, every other key unchanged. Waiting for the operator to start the app and upload the skill.
