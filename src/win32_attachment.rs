@@ -1,8 +1,10 @@
 //! Locate a photo in a Windows KakaoTalk chat using rendered bounds and exact clipboard evidence.
 
 use std::collections::HashSet;
+use std::sync::OnceLock;
 use std::time::Duration;
 
+use regex::Regex;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -10,26 +12,103 @@ use crate::error::{KaxError, Result};
 use crate::win32_api::{until, Win32Api};
 use crate::win32_clipboard::ForegroundGuard;
 use crate::win32_image::Frame;
-use crate::win32_rows::transcript_rows;
+use crate::win32_rows::{transcript_rows, OcrLine};
+
+/// Shortest foreground run, in pixels at 96 DPI, that can be part of a
+/// photo. Timestamps, read counts and avatars are narrower.
+const PHOTO_MIN_RUN: f64 = 54.0;
+
+/// How far, in pixels at 96 DPI, a run's ends may differ from a track's
+/// and how many rows a track may skip while still continuing.
+const PHOTO_TRACK_TOLERANCE: f64 = 7.0;
+
+/// Longest stretch of background-like pixels, in pixels at 96 DPI, that
+/// still counts as one run. Also the vertical slack for joining a
+/// fragment to a track (see `photo_boxes`). Never below
+/// `PHOTO_MIN_GAP_PX`.
+const PHOTO_RUN_GAP: f64 = 3.0;
+const PHOTO_MIN_GAP_PX: usize = 2;
+
+/// Columns skipped at the left and right of the history, in pixels at
+/// 96 DPI: the left margin, and the scroll bar with its gutter.
+const PHOTO_LEFT_SKIP: f64 = 9.0;
+const PHOTO_RIGHT_SKIP: f64 = 22.0;
+
+/// Smallest per-channel difference from the row background, sampled at
+/// `SELECTION_BACKGROUND_X`, that marks a pixel as foreground.
+const PHOTO_FOREGROUND_DIFF: i32 = 25;
+
+/// Shortest photo, in pixels at 96 DPI. Single-line bubbles are shorter.
+const PHOTO_MIN_HEIGHT: f64 = 40.0;
+
+/// Share of a photo's rows that must hold a run. Bubbles with a tail or
+/// sparse text fall below it.
+const PHOTO_MIN_COVERAGE: f64 = 0.76;
+
+/// Rows at the top and bottom of the capture within which a box counts as
+/// cut off by the view edge and is dropped.
+const PHOTO_EDGE_MARGIN: usize = 2;
+
+/// A rectangle being grown row by row in `photo_boxes`.
+struct PhotoTrack {
+    left: usize,
+    top: usize,
+    right: usize,
+    /// One past the last row that held a run of this track.
+    bottom: usize,
+    /// The distinct rows that held a run of this track, ascending.
+    rows: Vec<usize>,
+}
+
+impl PhotoTrack {
+    fn add(&mut self, start: usize, end: usize, y: usize) {
+        self.left = self.left.min(start);
+        self.right = self.right.max(end);
+        self.top = self.top.min(y);
+        self.bottom = self.bottom.max(y + 1);
+        if self.rows.last() != Some(&y) {
+            self.rows.push(y);
+        }
+    }
+
+    fn absorb(&mut self, other: PhotoTrack) {
+        self.left = self.left.min(other.left);
+        self.right = self.right.max(other.right);
+        self.top = self.top.min(other.top);
+        self.bottom = self.bottom.max(other.bottom);
+        self.rows.extend(other.rows);
+        self.rows.sort_unstable();
+        self.rows.dedup();
+    }
+}
 
 /// Find compact rectangular foreground regions against the chat background.
+///
+/// Each pixel row is split into runs of foreground pixels, and runs on
+/// nearby rows are grown into rectangles. A photo may hold areas close to
+/// the background colour, such as a pale wall, which split one of its
+/// rows into fragments whose ends do not match the photo's. A fragment
+/// therefore also joins a track it lies inside, and a run that spans
+/// earlier fragments merges them, but only when it directly follows them
+/// (within the run gap), so that separate messages stay apart. Without
+/// this a two-photo row came back as a 64-pixel strip (issue #4).
 pub fn photo_boxes(frame: &Frame, dpi: u32) -> Vec<(usize, usize, usize, usize)> {
     let scale = dpi as f64 / 96.0;
-    let minimum = (54.0 * scale).round() as usize;
-    let tolerance = (7.0 * scale).round() as usize;
-    let gap = ((3.0 * scale).round() as usize).max(2);
-    let left = (9.0 * scale).round() as usize;
-    let right = frame.width.saturating_sub((22.0 * scale).round() as usize);
+    let scaled = |value: f64| (value * scale).round() as usize;
+    let minimum = scaled(PHOTO_MIN_RUN);
+    let tolerance = scaled(PHOTO_TRACK_TOLERANCE);
+    let gap = scaled(PHOTO_RUN_GAP).max(PHOTO_MIN_GAP_PX);
+    let left = scaled(PHOTO_LEFT_SKIP);
+    let right = frame.width.saturating_sub(scaled(PHOTO_RIGHT_SKIP));
     if right <= left || right - left < minimum {
         return Vec::new();
     }
 
-    // Track: [x1, y1, x2, y2, hit_rows]
-    let mut tracks: Vec<[usize; 5]> = Vec::new();
-    let mut finished: Vec<[usize; 5]> = Vec::new();
+    let mut tracks: Vec<PhotoTrack> = Vec::new();
+    let mut finished: Vec<PhotoTrack> = Vec::new();
 
     for y in 1..frame.height.saturating_sub(1) {
-        let (b, g, r) = frame.pixel(3, y);
+        let (b, g, r) = frame.pixel(SELECTION_BACKGROUND_X, y);
         let mut runs: Vec<(usize, usize)> = Vec::new();
         let mut start: Option<usize> = None;
         let mut last: Option<usize> = None;
@@ -40,7 +119,7 @@ pub fn photo_boxes(frame: &Frame, dpi: u32) -> Vec<(usize, usize, usize, usize)>
                 .abs()
                 .max((g as i32 - gg as i32).abs())
                 .max((r as i32 - rr as i32).abs());
-            if diff >= 25 {
+            if diff >= PHOTO_FOREGROUND_DIFF {
                 if last.is_none() || x - last.unwrap() > gap {
                     if let (Some(s), Some(l)) = (start, last) {
                         if l + 1 - s >= minimum {
@@ -59,24 +138,45 @@ pub fn photo_boxes(frame: &Frame, dpi: u32) -> Vec<(usize, usize, usize, usize)>
         }
 
         for (r_start, r_end) in runs {
-            let existing = tracks.iter_mut().find(|t| {
-                y.saturating_sub(t[3]) <= tolerance
-                    && t[0].abs_diff(r_start) <= tolerance
-                    && t[2].abs_diff(r_end) <= tolerance
+            let near = |t: &PhotoTrack, slack: usize| y.saturating_sub(t.bottom) <= slack;
+            let same_shape = tracks.iter().position(|t| {
+                near(t, tolerance)
+                    && t.left.abs_diff(r_start) <= tolerance
+                    && t.right.abs_diff(r_end) <= tolerance
             });
-            if let Some(t) = existing {
-                t[0] = t[0].min(r_start);
-                t[2] = t[2].max(r_end);
-                t[3] = y + 1;
-                t[4] += 1;
-            } else {
-                tracks.push([r_start, y, r_end, y + 1, 1]);
+            if let Some(i) = same_shape {
+                tracks[i].add(r_start, r_end, y);
+                continue;
             }
+            let inside = tracks.iter().position(|t| {
+                near(t, gap) && r_start + tolerance >= t.left && r_end <= t.right + tolerance
+            });
+            if let Some(i) = inside {
+                tracks[i].add(r_start, r_end, y);
+                continue;
+            }
+            let mut merged = PhotoTrack {
+                left: r_start,
+                top: y,
+                right: r_end,
+                bottom: y + 1,
+                rows: vec![y],
+            };
+            let mut remaining = Vec::with_capacity(tracks.len());
+            for t in tracks {
+                if near(&t, gap) && t.left + tolerance >= r_start && t.right <= r_end + tolerance {
+                    merged.absorb(t);
+                } else {
+                    remaining.push(t);
+                }
+            }
+            remaining.push(merged);
+            tracks = remaining;
         }
 
         let mut remaining = Vec::with_capacity(tracks.len());
         for t in tracks {
-            if y.saturating_sub(t[3]) > tolerance {
+            if y.saturating_sub(t.bottom) > tolerance {
                 finished.push(t);
             } else {
                 remaining.push(t);
@@ -86,17 +186,17 @@ pub fn photo_boxes(frame: &Frame, dpi: u32) -> Vec<(usize, usize, usize, usize)>
     }
     finished.extend(tracks);
 
-    let min_height = (40.0 * scale).round() as usize;
+    let min_height = scaled(PHOTO_MIN_HEIGHT);
     finished
         .into_iter()
         .filter(|t| {
-            let h = t[3].saturating_sub(t[1]);
+            let h = t.bottom.saturating_sub(t.top);
             h >= min_height
-                && (t[4] as f64) >= (h as f64) * 0.76
-                && t[1] > 2
-                && t[3] < frame.height.saturating_sub(2)
+                && (t.rows.len() as f64) >= (h as f64) * PHOTO_MIN_COVERAGE
+                && t.top > PHOTO_EDGE_MARGIN
+                && t.bottom < frame.height.saturating_sub(PHOTO_EDGE_MARGIN)
         })
-        .map(|t| (t[0], t[1], t[2], t[3]))
+        .map(|t| (t.left, t.top, t.right, t.bottom))
         .collect()
 }
 
@@ -382,6 +482,119 @@ pub enum SelectionClear {
     Skipped,
 }
 
+/// Factor by which the history capture is enlarged before its time labels
+/// are read with OCR. The labels are about 11 pixels tall at 96 DPI; the
+/// self-chat menu check in `win32_engine` enlarges by the same factor.
+pub const TIME_LABEL_OCR_SCALE: usize = 2;
+
+/// A time of day as a history row shows it, such as `오후 2:48`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ClockTime {
+    /// `Some(true)` for 오후 or PM, `Some(false)` for 오전 or AM, `None`
+    /// when the text carries no marker.
+    pub afternoon: Option<bool>,
+    pub hour: u32,
+    pub minute: u32,
+}
+
+fn clock_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"^(오전|오후|AM|PM)?(\d{1,2})([:;.]?)(\d{2})(AM|PM)?$").unwrap())
+}
+
+impl ClockTime {
+    /// Reads a text that is a time label and nothing else, such as
+    /// `오후 2:48`, `PM 2:48` or `2:48`.
+    ///
+    /// OCR of the history drops the colon now and then (`오후 250`), so a
+    /// text with a 오전, 오후, AM or PM marker may lack it; a bare number
+    /// needs it, since a read count or a figure in a bubble could be read
+    /// as a time otherwise. Any other text, such as a bubble line that
+    /// OCR joined to its label, gives `None`.
+    pub fn parse(text: &str) -> Option<Self> {
+        let compact: String = text
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect::<String>()
+            .to_uppercase();
+        let caps = clock_regex().captures(&compact)?;
+        let marker = caps.get(1).or_else(|| caps.get(5)).map(|m| m.as_str());
+        if marker.is_none() && caps[3].is_empty() {
+            return None;
+        }
+        let hour: u32 = caps[2].parse().ok()?;
+        let minute: u32 = caps[4].parse().ok()?;
+        if hour > 23 || minute > 59 {
+            return None;
+        }
+        Some(Self {
+            afternoon: marker.map(|m| m == "오후" || m == "PM"),
+            hour,
+            minute,
+        })
+    }
+
+    /// Whether two times can be the same: hour and minute equal, and the
+    /// markers equal where both texts have one.
+    pub fn agrees_with(&self, other: &ClockTime) -> bool {
+        self.hour == other.hour
+            && self.minute == other.minute
+            && match (self.afternoon, other.afternoon) {
+                (Some(a), Some(b)) => a == b,
+                _ => true,
+            }
+    }
+}
+
+/// The offsets at which the selected history bands line up with the rows
+/// by their time labels.
+///
+/// `bands` are the Ctrl+A bands of the view from top to bottom, one per
+/// row, and band `b` shows row `b + offset`. `lines` are OCR lines of the
+/// view enlarged `scale` times. Each line that is a time label alone
+/// (see `ClockTime::parse`) is put on the band holding its centre, and an
+/// offset is kept only when every band with a label shows a row whose
+/// `timeText` agrees with it. Bands without a label do not constrain the
+/// offset: KakaoTalk draws the time only on the last message of a run
+/// sent in the same minute, and OCR misses some labels. When no band has
+/// a label, every possible offset is returned.
+///
+/// This replaces the drag selection that `PhotoLocator` used to bind a
+/// photo to its row: on current KakaoTalk builds a drag selects text
+/// inside one bubble and never a row (issue #4).
+pub fn time_label_offsets(
+    rows: &[Value],
+    bands: &[(usize, usize)],
+    lines: &[OcrLine],
+    scale: f64,
+) -> Vec<usize> {
+    if bands.is_empty() || bands.len() > rows.len() {
+        return Vec::new();
+    }
+    let labels: Vec<(usize, ClockTime)> = lines
+        .iter()
+        .filter_map(|line| {
+            let time = ClockTime::parse(&line.text)?;
+            let centre = (line.y + line.height / 2.0) / scale;
+            let band = bands
+                .iter()
+                .position(|&(top, bottom)| top as f64 <= centre && centre < bottom as f64)?;
+            Some((band, time))
+        })
+        .collect();
+    (0..=rows.len() - bands.len())
+        .filter(|&offset| {
+            labels.iter().all(|&(band, time)| {
+                rows[band + offset]
+                    .get("timeText")
+                    .and_then(Value::as_str)
+                    .and_then(ClockTime::parse)
+                    .is_some_and(|row_time| row_time.agrees_with(&time))
+            })
+        })
+        .collect()
+}
+
 /// Callbacks required by `PhotoLocator` to interact with the chat history list.
 pub trait PhotoLocatorHost<A: Win32Api> {
     fn api(&self) -> &A;
@@ -389,7 +602,8 @@ pub trait PhotoLocatorHost<A: Win32Api> {
     fn history_hwnd(&self) -> usize;
     fn arm_history(&self, guard: &mut ForegroundGuard<'_, A>) -> Result<()>;
     fn after_copy(&self, guard: &mut ForegroundGuard<'_, A>) -> Result<SelectionClear>;
-    fn copied_selection(&self, guard: &mut ForegroundGuard<'_, A>) -> Result<String>;
+    /// Reads the text lines of `frame` with OCR, for the time labels.
+    fn ocr_lines(&self, frame: &Frame) -> Result<Vec<OcrLine>>;
 }
 
 pub struct PhotoLocator<'a, 'b, 'g, A: Win32Api, H: PhotoLocatorHost<A>> {
@@ -455,70 +669,6 @@ impl<'a, 'b, 'g, A: Win32Api, H: PhotoLocatorHost<A>> PhotoLocator<'a, 'b, 'g, A
         found.ok_or_else(|| KaxError::blocked("attachment_selection_not_cleared"))
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn selected(
-        &mut self,
-        frame: &Frame,
-        top: i32,
-        bottom: i32,
-        point: (i32, i32),
-        bx: (usize, usize, usize, usize),
-        last: bool,
-        single: bool,
-    ) -> Result<String> {
-        let history = self.host.history_hwnd();
-        self.guard.focus(history)?;
-        let expected_crop = frame.crop(bx.0, bx.1, bx.2, bx.3)?;
-        let dpi = self.host.api().get_dpi_for_window(self.host.chat_hwnd());
-        let dpi = if dpi == 0 { 96 } else { dpi };
-        let clean = until(
-            || {
-                let c = self.clean_view().ok()?;
-                if c.width != frame.width || c.height != frame.height {
-                    return None;
-                }
-                let actual_crop = c.crop(bx.0, bx.1, bx.2, bx.3).ok()?;
-                if actual_crop == expected_crop && photo_boxes(&c, dpi).contains(&bx) {
-                    Some(c)
-                } else {
-                    None
-                }
-            },
-            0.35,
-            0.04,
-        )
-        .ok_or_else(|| KaxError::blocked("attachment_view_changed"))?;
-        let outcome = (|| -> Result<String> {
-            self.guard.drag(
-                history,
-                (5, top),
-                (frame.width as i32 - 20, bottom),
-                &[point],
-            )?;
-            let bands = selected_ranges(&clean, &self.view()?);
-            if bands.is_empty() || (single && bands.len() != 1) {
-                return Ok(String::new());
-            }
-            let (marked_top, marked_bottom) = if last {
-                bands[bands.len() - 1]
-            } else {
-                bands[0]
-            };
-            if !(marked_top.saturating_sub(3) <= bx.1 && bx.3 <= marked_bottom + 3) {
-                return Ok(String::new());
-            }
-            match self.host.copied_selection(self.guard) {
-                Ok(text) => Ok(text),
-                Err(KaxError::Blocked(ref r)) if r == "clipboard_copy_not_observed" => {
-                    Ok(String::new())
-                }
-                Err(e) => Err(e),
-            }
-        })();
-        let _ = self.host.after_copy(self.guard);
-        outcome
-    }
-
     fn in_view(&mut self, frame: &Frame) -> Result<Option<Frame>> {
         let dpi = self.host.api().get_dpi_for_window(self.host.chat_hwnd());
         let dpi = if dpi == 0 { 96 } else { dpi };
@@ -552,69 +702,44 @@ impl<'a, 'b, 'g, A: Win32Api, H: PhotoLocatorHost<A>> PhotoLocator<'a, 'b, 'g, A
                 offset = Some(self.rows.len() - bands.len());
             }
         }
-        if let Some(off) = offset {
-            if index >= off && index - off < bands.len() {
-                let (top, bottom) = bands[index - off];
-                let inside: Vec<_> = boxes
-                    .iter()
-                    .copied()
-                    .filter(|b| top.saturating_sub(3) <= b.1 && b.3 <= bottom + 3)
-                    .collect();
-                if inside.len() == 1 {
-                    let b = inside[0];
-                    return Ok(Some(frame.crop(b.0, b.1, b.2, b.3)?));
-                }
+        if offset.is_none() && !bands.is_empty() && bands.len() <= self.rows.len() {
+            let lines = self.host.ocr_lines(&frame.scale(TIME_LABEL_OCR_SCALE))?;
+            let found = time_label_offsets(self.rows, &bands, &lines, TIME_LABEL_OCR_SCALE as f64);
+            if found.len() == 1 {
+                offset = Some(found[0]);
             }
         }
-
-        // Refresh the clean frame after Ctrl+A + after_copy so transient hover
-        // buttons or fading date pills from before Ctrl+A do not trigger a
-        // spurious `attachment_view_changed`, and re-read boxes from it.
-        let base = self.clean_view()?;
-        let boxes = photo_boxes(&base, dpi);
-        let mut evidence = Vec::new();
-        for bx in boxes {
-            let (x, top, right, bottom) = bx;
-            let middle = ((top + bottom) / 2) as i32;
-            let point = (((x + right) / 2) as i32, middle);
-            let sel_top = (top as i32 - 5).max(4);
-            let sel_bot = (bottom as i32 + 4).min(base.height as i32 - 5);
-            let sel = self.selected(&base, sel_top, sel_bot, point, bx, true, true)?;
-            let mut possibilities = candidate_rows(self.rows, &sel, true);
-            if !possibilities.contains(&index) {
-                continue;
-            }
-            if possibilities.len() > 1 && top > 10 {
-                let prefix = self.selected(&base, 5, middle, point, bx, true, false)?;
-                let pref_set = candidate_rows(self.rows, &prefix, true);
-                if !pref_set.is_empty() {
-                    possibilities = possibilities.intersection(&pref_set).copied().collect();
-                }
-            }
-            if possibilities.len() > 1 && bottom < base.height.saturating_sub(10) {
-                let suffix =
-                    self.selected(&base, middle, base.height as i32 - 5, point, bx, false, false)?;
-                let suf_set = candidate_rows(self.rows, &suffix, false);
-                if !suf_set.is_empty() {
-                    possibilities = possibilities.intersection(&suf_set).copied().collect();
-                }
-            }
-            if possibilities.len() == 1 && possibilities.contains(&index) {
-                evidence.push(bx);
-            }
+        let Some(off) = offset else {
+            return Ok(None);
+        };
+        if index < off || index - off >= bands.len() {
+            return Ok(None);
         }
-        if evidence.len() > 1 {
-            return Err(KaxError::blocked("attachment_position_ambiguous"));
+        let (top, bottom) = bands[index - off];
+        let inside: Vec<_> = boxes
+            .iter()
+            .copied()
+            .filter(|b| top.saturating_sub(3) <= b.1 && b.3 <= bottom + 3)
+            .collect();
+        if inside.len() != 1 {
+            return Ok(None);
         }
-        if let Some(b) = evidence.first().copied() {
-            Ok(Some(base.crop(b.0, b.1, b.2, b.3)?))
-        } else {
-            Ok(None)
-        }
+        let b = inside[0];
+        Ok(Some(frame.crop(b.0, b.1, b.2, b.3)?))
     }
 
     fn wheel(&mut self, direction: i32) -> Result<Frame> {
         self.guard.check()?;
+        self.wheel_unchecked(direction)
+    }
+
+    /// Scrolls the history one wheel notch without the guard's input check.
+    ///
+    /// Only `restore` uses it: the wheel is a posted message and moves no
+    /// cursor, and a search that stopped with `user_input_active` used to
+    /// leave the history scrolled away from where the caller had it
+    /// (issue #4).
+    fn wheel_unchecked(&mut self, direction: i32) -> Result<Frame> {
         self.host
             .api()
             .wheel(self.host.history_hwnd(), 120 * direction)?;
@@ -630,7 +755,7 @@ impl<'a, 'b, 'g, A: Win32Api, H: PhotoLocatorHost<A>> PhotoLocator<'a, 'b, 'g, A
         let steps = self.wheel_steps.unsigned_abs();
         for _ in 0..steps {
             let step = if self.wheel_steps > 0 { -1 } else { 1 };
-            let f = self.wheel(step)?;
+            let f = self.wheel_unchecked(step)?;
             if viewport_key(&f)? == initial || stable_viewport_key(&f, dpi)? == initial_stable {
                 self.wheel_steps = 0;
                 return Ok(true);

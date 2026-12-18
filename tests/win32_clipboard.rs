@@ -16,6 +16,10 @@ struct MockApiState {
     input_keys_calls: usize,
     inactive_focus_zero: bool,
     block_activate: bool,
+    /// When set, `input_keys` records the input at the stamp plus this many
+    /// milliseconds and moves the clock there, as Windows does when its
+    /// tick moves on before the send is processed.
+    record_offset: Option<i64>,
 }
 
 struct MockApi {
@@ -38,6 +42,7 @@ impl MockApi {
                 input_keys_calls: 0,
                 inactive_focus_zero: false,
                 block_activate: false,
+                record_offset: None,
             }),
         })
     }
@@ -116,8 +121,14 @@ impl Win32Api for MockApi {
         true
     }
     fn pump_messages(&self) {}
-    fn input_keys(&self, _keys: &[(u16, bool)], _stamp: u32) -> Result<()> {
-        self.st.lock().unwrap().input_keys_calls += 1;
+    fn input_keys(&self, _keys: &[(u16, bool)], stamp: u32) -> Result<()> {
+        let mut st = self.st.lock().unwrap();
+        st.input_keys_calls += 1;
+        if let Some(offset) = st.record_offset {
+            let recorded = (stamp as i64 + offset) as u32;
+            st.last_input = recorded;
+            st.tick = st.tick.max(recorded);
+        }
         Ok(())
     }
     fn send_input(&self, _events: &[InputEvent]) -> Result<()> { Ok(()) }
@@ -468,6 +479,33 @@ fn own_send_input_tick_allowed_while_external_tick_blocks() {
     guard.check().unwrap();
 
     api.st.lock().unwrap().last_input = stamp + 1;
+    assert_eq!(guard.check().unwrap_err().message(), "user_input_active");
+}
+
+/// One `GetTickCount` step: the tick Windows records keyboard input at can
+/// be this much later than the stamp the guard took before sending.
+const TICK_STEP_MS: i64 = 16;
+
+#[test]
+fn own_keys_recorded_at_a_later_tick_are_not_user_input() {
+    let api = MockApi::new();
+    api.st.lock().unwrap().record_offset = Some(TICK_STEP_MS);
+    let mut guard = ForegroundGuard::activate_new(api.as_ref(), 50).unwrap();
+    guard.keys(500, &[65], true).unwrap();
+    guard.check().unwrap();
+    guard.keys(500, &[67], true).unwrap();
+    guard.check().unwrap();
+
+    api.st.lock().unwrap().last_input += 1;
+    assert_eq!(guard.check().unwrap_err().message(), "user_input_active");
+}
+
+#[test]
+fn input_recorded_before_the_stamp_still_counts_as_user_input() {
+    let api = MockApi::new();
+    api.st.lock().unwrap().record_offset = Some(-1);
+    let mut guard = ForegroundGuard::activate_new(api.as_ref(), 50).unwrap();
+    guard.keys(500, &[65], true).unwrap();
     assert_eq!(guard.check().unwrap_err().message(), "user_input_active");
 }
 

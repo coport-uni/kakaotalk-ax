@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use kakaotalk_ax::win32_attachment::{
     candidate_rows, photo_boxes, scrollbar_edge, selected_ranges, selection_overlay,
+    time_label_offsets, ClockTime,
 };
 use kakaotalk_ax::win32_image::Frame;
 use kakaotalk_ax::win32_rows::{
@@ -130,6 +131,156 @@ fn photo_box_excludes_timestamp_and_small_bubbles() {
     assert!(png.starts_with(b"\x89PNG\r\n\x1a\n"));
     assert!(!blank_chat(&picture));
     assert!(blank_chat(&make_frame(380, 419, &[])));
+}
+
+/// A photo colour that differs from the `make_frame` background, and one
+/// within the foreground threshold of it, like a pale wall in a picture.
+const PHOTO_COLOUR: (u8, u8, u8) = (20, 110, 200);
+const BACKGROUND_LIKE: (u8, u8, u8) = (210, 196, 178);
+const PHOTO: (usize, usize, usize, usize) = (160, 100, 352, 232);
+
+#[test]
+fn photo_box_survives_background_like_area_inside_photo() {
+    // Rows 130..170 of the photo keep only the run right of the pale area,
+    // whose start does not match the photo's (issue #4).
+    let picture = make_frame(
+        380,
+        280,
+        &[
+            (PHOTO.0, PHOTO.1, PHOTO.2, PHOTO.3, PHOTO_COLOUR),
+            (180, 130, 260, 170, BACKGROUND_LIKE),
+        ],
+    );
+    assert_eq!(photo_boxes(&picture, 96), vec![PHOTO]);
+}
+
+#[test]
+fn photo_box_merges_fragments_at_top_of_photo() {
+    // The first rows hold only the right part, as in a two-photo row whose
+    // left photo starts with a pale area; the full-width rows below absorb it.
+    let picture = make_frame(
+        380,
+        280,
+        &[
+            (PHOTO.0, PHOTO.1, PHOTO.2, PHOTO.3, PHOTO_COLOUR),
+            (PHOTO.0, PHOTO.1, 250, 130, BACKGROUND_LIKE),
+        ],
+    );
+    assert_eq!(photo_boxes(&picture, 96), vec![PHOTO]);
+}
+
+#[test]
+fn photo_box_keeps_nearby_bubble_separate() {
+    // A bubble narrower than the photo, 8 rows above it, must not grow the
+    // photo's box.
+    let picture = make_frame(
+        380,
+        280,
+        &[
+            (PHOTO.0, PHOTO.1, PHOTO.2, PHOTO.3, PHOTO_COLOUR),
+            (200, 50, 340, 92, (255, 255, 255)),
+        ],
+    );
+    assert_eq!(photo_boxes(&picture, 96), vec![(200, 50, 340, 92), PHOTO]);
+}
+
+#[test]
+fn clock_time_reads_labels_and_rejects_other_text() {
+    let pm = |hour, minute| {
+        Some(ClockTime {
+            afternoon: Some(true),
+            hour,
+            minute,
+        })
+    };
+    assert_eq!(ClockTime::parse("오후 2:48"), pm(2, 48));
+    assert_eq!(ClockTime::parse("오후 250"), pm(2, 50));
+    assert_eq!(ClockTime::parse("PM 2:48"), pm(2, 48));
+    assert_eq!(ClockTime::parse("2:48 pm"), pm(2, 48));
+    assert_eq!(
+        ClockTime::parse("오전 11:32"),
+        Some(ClockTime {
+            afternoon: Some(false),
+            hour: 11,
+            minute: 32
+        })
+    );
+    assert_eq!(
+        ClockTime::parse("14:05"),
+        Some(ClockTime {
+            afternoon: None,
+            hour: 14,
+            minute: 5
+        })
+    );
+    assert_eq!(ClockTime::parse("250"), None);
+    assert_eq!(ClockTime::parse("오후 3:16 안녕하세요"), None);
+    assert_eq!(ClockTime::parse("오후 9:75"), None);
+    assert!(pm(2, 48).unwrap().agrees_with(&ClockTime {
+        afternoon: None,
+        hour: 2,
+        minute: 48
+    }));
+    assert!(!pm(2, 48).unwrap().agrees_with(&ClockTime {
+        afternoon: Some(false),
+        hour: 2,
+        minute: 48
+    }));
+}
+
+fn timed_rows(times: &[&str]) -> Vec<serde_json::Value> {
+    times
+        .iter()
+        .map(|t| serde_json::json!({"timeText": t}))
+        .collect()
+}
+
+fn label(text: &str, y: f64) -> OcrLine {
+    OcrLine {
+        text: text.into(),
+        x: 0.0,
+        y,
+        width: 40.0,
+        height: 10.0,
+    }
+}
+
+#[test]
+fn time_labels_pick_the_one_offset_that_fits() {
+    let rows = timed_rows(&[
+        "오전 11:32",
+        "오후 1:51",
+        "오후 2:48",
+        "오후 2:49",
+        "오후 2:50",
+    ]);
+    let bands = [(0, 100), (110, 200), (210, 300)];
+    // Labels on bands 0 and 2 at scale 1: only offset 1 fits.
+    let lines = [label("오후 1:51", 80.0), label("오후 2:49", 280.0)];
+    assert_eq!(time_label_offsets(&rows, &bands, &lines, 1.0), vec![1]);
+    // The same labels read from a twice-enlarged capture.
+    let scaled = [label("오후 1:51", 160.0), label("오후 2:49", 560.0)];
+    assert_eq!(time_label_offsets(&rows, &bands, &scaled, 2.0), vec![1]);
+    // Bubble text and lines outside every band constrain nothing.
+    let noise = [
+        label("오후 3:16 안녕하세요", 80.0),
+        label("오후 2:48", 198.0),
+    ];
+    assert_eq!(
+        time_label_offsets(&rows, &bands, &noise, 1.0),
+        vec![0, 1, 2]
+    );
+    // A label no row has rules out every offset.
+    assert!(time_label_offsets(&rows, &bands, &[label("오후 5:00", 80.0)], 1.0).is_empty());
+}
+
+#[test]
+fn rows_sent_in_one_minute_stay_ambiguous_without_more_labels() {
+    // KakaoTalk labels only the last row of a run sent in the same minute.
+    let rows = timed_rows(&["오후 2:48", "오후 2:48", "오후 2:48", "오후 2:49"]);
+    let bands = [(0, 100), (110, 200)];
+    let lines = [label("오후 2:48", 180.0)];
+    assert_eq!(time_label_offsets(&rows, &bands, &lines, 1.0), vec![0, 1]);
 }
 
 #[test]

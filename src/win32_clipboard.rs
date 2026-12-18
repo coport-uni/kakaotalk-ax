@@ -6,6 +6,12 @@ use std::time::Duration;
 use crate::error::{KaxError, Result};
 use crate::win32_api::{until, until_bool, Win32Api, CF_UNICODETEXT, MODIFIER_KEYS, VK_CONTROL};
 
+/// How long, in seconds, the guard waits after a send for the system to
+/// record that input, and how often it looks. The 0.15 s limit is the wait
+/// `click` used before; recording normally shows on the first look.
+const OWN_INPUT_SETTLE_SECS: f64 = 0.15;
+const OWN_INPUT_POLL_SECS: f64 = 0.005;
+
 /// RAII guard that activates a target window, guards against concurrent user input,
 /// and restores foreground window, child focus, and minimized state on drop.
 pub struct ForegroundGuard<'a, A: Win32Api> {
@@ -48,6 +54,32 @@ impl<'a, A: Win32Api> ForegroundGuard<'a, A> {
         let mut guard = Self::new(api)?;
         guard.activate(hwnd)?;
         Ok(guard)
+    }
+
+    /// Takes the time the system recorded for input this guard has just
+    /// sent, stamped `stamp`, as the guard's own.
+    ///
+    /// Windows records keyboard input at the tick it processes it, not at
+    /// the `time` field passed to `SendInput`. When `GetTickCount` moves on
+    /// between `input_stamp` and the send, which it does every 15.6 ms,
+    /// `check` took the guard's own Ctrl+A for user input and the call
+    /// stopped with `user_input_active` (issue #4). Only a time from
+    /// `stamp` to now is accepted, so input recorded before the send still
+    /// counts as the user's.
+    fn accept_recorded_input(&mut self, stamp: u32) {
+        let api = self.api;
+        let recorded = until(
+            || {
+                let last = api.last_input().ok()?;
+                let now = api.tick();
+                (last.wrapping_sub(stamp) <= now.wrapping_sub(stamp)).then_some(last)
+            },
+            OWN_INPUT_SETTLE_SECS,
+            OWN_INPUT_POLL_SECS,
+        );
+        if let Some(last) = recorded {
+            self.allowed_ticks.insert(last);
+        }
     }
 
     pub fn check(&self) -> Result<()> {
@@ -139,7 +171,9 @@ impl<'a, A: Win32Api> ForegroundGuard<'a, A> {
             }
         }
         let stamp = self.input_stamp()?;
-        self.api.input_keys(&sequence, stamp)
+        self.api.input_keys(&sequence, stamp)?;
+        self.accept_recorded_input(stamp);
+        Ok(())
     }
 
     pub fn visible_point(&self, hwnd: usize, x: i32, y: i32) -> Result<(i32, i32)> {
@@ -180,11 +214,7 @@ impl<'a, A: Win32Api> ForegroundGuard<'a, A> {
         let stamp = self.input_stamp()?;
         let res = (|| -> Result<()> {
             self.api.mouse_click(screen.0, screen.1, stamp)?;
-            let _ = until_bool(
-                || self.api.last_input().ok() == self.own_tick,
-                0.15,
-                0.015,
-            );
+            self.accept_recorded_input(stamp);
             std::thread::sleep(Duration::from_millis(120));
             Ok(())
         })();
@@ -214,6 +244,7 @@ impl<'a, A: Win32Api> ForegroundGuard<'a, A> {
             let mv = self.api.mouse_move_event(origin.0, origin.1, stamp)?;
             let dn = self.api.mouse_button_event(2, stamp);
             self.api.send_input(&[mv, dn])?;
+            self.accept_recorded_input(stamp);
             std::thread::sleep(Duration::from_millis(50));
             for dest in destinations {
                 self.check()?;
@@ -223,13 +254,16 @@ impl<'a, A: Win32Api> ForegroundGuard<'a, A> {
                 moved = dest;
                 let mv = self.api.mouse_move_event(dest.0, dest.1, stamp)?;
                 self.api.send_input(&[mv])?;
+                self.accept_recorded_input(stamp);
                 std::thread::sleep(Duration::from_millis(50));
             }
             Ok(())
         })();
 
         let up = self.api.mouse_button_event(4, stamp);
-        let _ = self.api.send_input(&[up]);
+        if self.api.send_input(&[up]).is_ok() {
+            self.accept_recorded_input(stamp);
+        }
         std::thread::sleep(Duration::from_millis(60));
         self.restore_cursor(cursor, moved);
         res?;
