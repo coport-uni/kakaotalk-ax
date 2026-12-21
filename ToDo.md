@@ -247,4 +247,4 @@ Progress (2026-12-21): the first `open_room` of the team chat stopped with `targ
 Operator: write the 2026-12-21 permission into `CLAUDE.md`.
 
 - [x] `CLAUDE.md` Live App Testing rule 1: sends only to the self chat; reads in any room, preferring rooms with no unread messages; records that leave this PC show only shapes
-- [ ] Commit, push, PR stacked on #16
+- [x] Commit, push, PR stacked on #16
