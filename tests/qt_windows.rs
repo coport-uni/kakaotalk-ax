@@ -52,6 +52,30 @@ impl UiaApi for FakeUia {
             .copied()
             .ok_or_else(|| KaxError::blocked("uia_element_unavailable"))
     }
+
+    fn close_window(&self, _hwnd: usize) -> Result<()> {
+        Ok(())
+    }
+
+    fn post_double_click(&self, _hwnd: usize, _x: i32, _y: i32) -> Result<()> {
+        Ok(())
+    }
+
+    fn window_at(&self, _x: i32, _y: i32) -> usize {
+        MAIN_HWND
+    }
+
+    fn post_wheel(&self, _hwnd: usize, _x: i32, _y: i32, _notches: i32) -> Result<()> {
+        Ok(())
+    }
+
+    fn idle(&self, _milliseconds: u32) -> Result<u32> {
+        Ok(0)
+    }
+
+    fn last_input(&self) -> Result<u32> {
+        Ok(0)
+    }
 }
 
 fn node(
@@ -270,10 +294,10 @@ fn build_reports_built_or_the_blocked_reason_as_a_value_error() {
 fn tools_not_ported_yet_are_blocked_without_touching_the_app() {
     let qt = backend(FakeUia::default());
     let calls = [
-        qt.rooms("", false, 10, None).unwrap(),
-        qt.open_room(SELF_TITLE, true).unwrap(),
         qt.read_messages(SELF_TITLE, 5, 0, "").unwrap(),
-        qt.close_room(SELF_TITLE).unwrap(),
+        qt.load_more(SELF_TITLE, 1).unwrap(),
+        qt.search_rooms("").unwrap(),
+        qt.close_search(SELF_TITLE).unwrap(),
     ];
     for out in calls {
         assert_eq!(out["status"], "blocked");

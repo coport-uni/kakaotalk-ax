@@ -200,3 +200,19 @@ Acceptance (operator, 2026-12-21): the result table of `docs/verification/2026_1
 - [x] Commit, push, PR (stacked on PR #13) with the output; tick Phase 1 above — f26a866, PR #14
 
 Progress (2026-12-21): first full run failed `ax_read_negative_limit_returns_exit_1_and_json_value_error` and `an_old_completion_marker_rechecks_skipped_records_on_first_use`. Both spawn the real `kax`, which on this PC reached the Qt backend while `KakaoTalkUI.exe` ran: argument and journal errors must come before app access. Fixed with the classic validation in every tool and `SendEngine` for the send tools. First live run panicked: `bool::then_some` built and released a null `ComPtr`; fixed with `then`.
+
+## 2026-12-21 | Phase 2 of #12: `rooms`, `open_room`, `close_room` on the Qt6 build
+
+Operator: continue with phase 2. Gate rows of `docs/verification/2026_12_17_windows_live_test.md`: `rooms` minimized and restored, `rooms` `isSelf` (Finding 2), `open_room` `require_self=true`, `close_room`, `user_input_active` guard.
+
+- [x] Probe: posted mouse messages (move, click, double-click) open the self chat without moving the cursor; posted wheel scrolls the list 120 px per notch — survey §2 updated
+- [x] `uia_api` / `uia_live`: composer and body values for Edit elements, `close_window`, `post_double_click`, `post_wheel`, `window_at`, `idle`, `last_input`
+- [x] `src/qt_rooms.rs`: room row label split (title, `<n>명`, `새로운 메시지 <n>개`, `알림 꺼짐`, message, time; self row), visible rows
+- [x] `src/qt_room_ops.rs`: `rooms` (visible rows, query filter), `open_room` (label prefix match, wheel into view and back, input check before every posted message, title or self check of the new window), `close_room` (empty composer only); `folders` and the `folder` / `scroll` options stay unsupported as in the classic backend
+- [x] `tests/qt_rooms.rs` (23 tests); `ax-api.md`; `claude_test/diag_qt_wheel` and its README row
+- [x] Gates: `cargo test --locked` 342 passed, 1 ignored; clippy 22 distinct, none new; new files rustfmt-clean; `lib.rs` and `backend.rs` keep only their earlier hunks
+- [x] Live: `rooms` minimized `main_window_not_visible`; restored 6 rows, `textExact: true`, 1 `isSelf` row; `open_room 나와의 채팅 require_self=true` opened (and `alreadyOpen` twice); `close_room` closed, then `alreadyClosed`; unread counts of the other rows unchanged; self row out of view: scrolled in, opened, scroll restored
+- [x] Live: `user_input_active` with the operator moving the mouse during `open_room` — `blocked` / `user_input_active`, no chat window opened
+- [ ] Commit, push, PR stacked on #14; correct the `lib.rs` rustfmt line in PR #14
+
+Progress (2026-12-21): the first scroll test failed: `open_room` posted wheel notches that did not move the list, then the list moved later, far past the row (stopped with `room_not_in_exposed_list`, list displaced; put back by hand). `claude_test/diag_qt_wheel` showed the cause: posted from a thread that is not DPI aware, the wheel point is rescaled and misses the list. Fixed by posting from a per-monitor DPI-aware thread; also added `room_list_obscured` (another window at the wheel point) and `room_list_scroll_not_observed` (a notch that did not move the row), and a 0.35 s settle for the 190 ms scroll animation. Retest passed. An earlier guess that the Windows Start menu covered the list was wrong.
