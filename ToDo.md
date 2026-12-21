@@ -180,7 +180,7 @@ before its commit.
 - [x] Phase 1: UIA foundation: a `UiaApi` trait over the element tree with a COM implementation and a fake for tests; pick the Qt backend at run time when `KakaoTalkUI.exe` runs, keep the classic backend. Live rows: `--version`, `--help`, `build`; `status`, `ax-windows` — PR #14 (open)
 - [x] Phase 2: `rooms`, `folders`, `open_room`, `close_room`; self-chat detection. Live rows: `rooms` with the main window minimized (`main_window_not_visible`, as before; no automatic restore), `rooms` after restore, `rooms` `isSelf` (Finding 2: group rows must be `false`), `open_room` `require_self=true`, `close_room`, `user_input_active` guard — PR #15 (open)
 - [x] Phase 3: `read_messages` from `CommonChatItemDelegate` rows, snapshots, scrolling. Live rows: paging with one `snapshotId`, made-up `snapshot_id`, `ax-read` CLI — PR #16 (open)
-- [ ] Phase 4: `send_message` / `send_result` through `SendEngine` (composer ValuePattern, `전송`). Live rows: `send_message` `require_self=true`, `send_result`, same `operation_id`, same id with other text; Finding 3 behaviour unchanged (shared code, out of scope)
+- [x] Phase 4: `send_message` / `send_result` through `SendEngine` (composer ValuePattern, `전송`). Live rows: `send_message` `require_self=true`, `send_result`, same `operation_id`, same id with other text; Finding 3 behaviour unchanged (shared code, out of scope) — PR #21 (open)
 - [ ] Phase 5: `search_rooms`, `load_more`, `search_messages`, `close_search`, `read_many`, `members`. Live rows: `search_rooms` and clearing, `load_more` (also more than one page, not covered before), `search_messages` / `close_search`, `read_many`
 - [ ] Phase 6: `read_attachment`. Live rows: date row (`attachment_row_required`), image row, `ocr=true` (not covered before), off-screen row with scroll restore as in the #4 record; Finding 4 (calls 3 s apart and back to back)
 - [ ] Phase 7: MCP `initialize`, `tools/list` (18 tools), `tools/call`; the 13 error paths; register with Claude Desktop on this PC; skill, README and ax-api reference; record `docs/verification/<date>_qt6_live_test.md` in the same table form as `2026_12_17_windows_live_test.md`
@@ -259,6 +259,6 @@ Operator: continue with phase 4. Gate rows of `docs/verification/2026_12_17_wind
 - [x] Tests (`tests/qt_send.rs`, 16 tests; `tests/qt_windows.rs` refused send without a journal record); `ax-api.md`; survey §3; `claude_test` README row
 - [x] Gates: `cargo test --locked` 381 passed, 1 ignored; clippy 22 distinct, none new; changed files rustfmt-clean
 - [x] Live, self chat only: the gate rows above, a two-line text, and a draft in the composer preserved (`existing_draft_preserved`, draft unchanged) — `observed_in_ax` with `nativeSendCalls: 1` (8.6 s and 7.8 s), `send_result` the same from the journal, `deduplicated: true` with 0 calls, other text `ValueError`, draft kept, exactly one of each test message afterwards
-- [ ] Commit, push, PR stacked on #19; tick Phase 4 above and on #12
+- [x] Commit, push, PR stacked on #19; tick Phase 4 above and on #12 — fb96bd2, PR #21
 
 Not run live: `require_self=true` refused in a room that is not the self chat, because a fault there would send a message to other people; covered by `require_self_refuses_a_room_that_is_not_the_self_chat`.
