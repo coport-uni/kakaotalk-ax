@@ -262,3 +262,12 @@ Operator: continue with phase 4. Gate rows of `docs/verification/2026_12_17_wind
 - [x] Commit, push, PR stacked on #19; tick Phase 4 above and on #12 — fb96bd2, PR #21
 
 Not run live: `require_self=true` refused in a room that is not the self chat, because a fault there would send a message to other people; covered by `require_self_refuses_a_room_that_is_not_the_self_chat`.
+
+## 2026-12-22 | Operator requests: a message to a friend, a message to the self chat through MCP
+
+Operator: send a short message to a friend's 1:1 room; then, before that, send `MCP로 보냄` to the self chat through the MCP server. Uses the phase 4 build of #20; no code change.
+
+- [x] Look up the friend's room (read only): not among the 6 visible rows of the room list
+- [x] `open_room` by exact title: `room_not_in_exposed_list` (the row is outside the rows Qt keeps loaded; `search_rooms` is phase 5); nothing opened or sent, main window minimized again
+- [x] Self chat through `kax mcp` (stdio JSON-RPC): `initialize`, `tools/list` 18 tools, `kakaotalk_ax_open` `isSelf: true`, `kakaotalk_ax_send` `observed_in_ax` with `nativeSendCalls: 1` (9.4 s), `kakaotalk_ax_read` shows it as the newest own row, `kakaotalk_ax_close` ok; main window minimized again
+- [ ] Message to the friend: waits for the operator to open that chat window by hand (or for `search_rooms` in phase 5); it would be the first live send outside the self chat
