@@ -241,3 +241,10 @@ Operator: reading other rooms is fine (sending stays in the self chat). Covers t
 - [x] Live: `read_messages` in that room: 12 of 26 rows, 0 unclassified, others `isSelf: false` with a sender, own `isSelf: true`, times in order, scroll restored; self chat gate rerun unchanged (same `snapshotId`); push to PR #16, update #17
 
 Progress (2026-12-21): the first `open_room` of the team chat stopped with `target_room_title_mismatch` (window closed again; the room had no unread messages): its row label starts with `팀채팅`, which the title split kept. The first read of the room had 20 of 23 rows `unclassified`: its bodies are `TalkObjectText` Edits without a balloon, which the parser did not take as bodies.
+
+## 2026-12-22 | Live testing rule: reads in any room, sends in the self chat (#18)
+
+Operator: write the 2026-12-21 permission into `CLAUDE.md`.
+
+- [x] `CLAUDE.md` Live App Testing rule 1: sends only to the self chat; reads in any room, preferring rooms with no unread messages; records that leave this PC show only shapes
+- [ ] Commit, push, PR stacked on #16
