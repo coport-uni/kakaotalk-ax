@@ -1,0 +1,14 @@
+# One-off diagnostic for issue #12: how the Qt6 chat message list looks while it is
+# scrolled into older history. Not part of the kax build.
+[package]
+name = "diag_qt_history"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+kakaotalk-ax = { path = "../.." }
+regex = "1"
+
+# Keep this package out of any workspace lookup from the parent crate.
+[workspace]

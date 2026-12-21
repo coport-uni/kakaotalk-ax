@@ -216,3 +216,17 @@ Operator: continue with phase 2. Gate rows of `docs/verification/2026_12_17_wind
 - [x] Commit, push, PR stacked on #14; correct the `lib.rs` rustfmt line in PR #14 — c178557, PR #15; PR #14 body corrected
 
 Progress (2026-12-21): the first scroll test failed: `open_room` posted wheel notches that did not move the list, then the list moved later, far past the row (stopped with `room_not_in_exposed_list`, list displaced; put back by hand). `claude_test/diag_qt_wheel` showed the cause: posted from a thread that is not DPI aware, the wheel point is rescaled and misses the list. Fixed by posting from a per-monitor DPI-aware thread; also added `room_list_obscured` (another window at the wheel point) and `room_list_scroll_not_observed` (a notch that did not move the row), and a 0.35 s settle for the 190 ms scroll animation. Retest passed. An earlier guess that the Windows Start menu covered the list was wrong.
+
+## 2026-12-21 | Phase 3 of #12: `read_messages` on the Qt6 build
+
+Operator: continue with phase 3. Gate rows of `docs/verification/2026_12_17_windows_live_test.md`: `read_messages` paging with one `snapshotId` (`sender`, `dateText`, `timeText` present), a made-up `snapshot_id` (`ValueError`), `ax-read` CLI.
+
+- [x] Probe (`claude_test/diag_qt_history`, self chat, text masked): message rows are `CommonChatItemDelegate` children of the chat window, named `<body>, <time>` or `사진, 묶어보내기 <n>장, <time>`; some rows have no delegate node and show only their balloon or image group; each wheel notch moves the rows 120 px; a row scrolled out of view can keep a stale rectangle
+- [x] `src/qt_messages.rs`: rows inside the message viewport, merged across wheel steps by their measured shift; text from the body `TextArea` value, images as `attachment` rows; `isSelf` from the balloon side
+- [x] `read_messages`: scroll to the newest row, collect `offset + limit` rows upwards, restore the scroll; `snapshotId` from the newest viewport rows; classic paging fields and `snapshot_changed`
+- [x] Tests with a fake chat window (`tests/qt_messages.rs`, 21 tests); `ax-api.md`; survey §3 note; `claude_test` README row
+- [x] Gates: `cargo test --locked` 363 passed, 1 ignored; clippy 22 distinct, none new; new files rustfmt-clean; `lib.rs` and `win32_rows.rs` keep only their earlier hunks
+- [x] Live, self chat only: pages of 5 at offsets 0, 5, 10 with one `snapshotId`, equal to one read of 11; made-up `snapshot_id` `failed` / `ValueError`, well-formed made-up id `snapshot_changed`; `ax-read --limit 3` 3 items; scroll restored after every call; a read of 60 reached the date separator, `dateText` on every newer row, times in order on both sides
+- [ ] Commit, push, PR stacked on #15; tick Phase 3 above and on #12
+
+Progress (2026-12-21): the first live gate failed: page 2 returned `snapshot_changed` and page 1 did not restore the scroll. A row has its delegate node in some sightings and not in others, so its time, label and rectangle changed between frames; rows are now matched by their content group and merged across sightings. The second run placed a photo row among older text rows: three photos of one size paired with each other at wrong shifts; the shift a notch should make now wins when a row shows it. No date row was found at first: the separator is a `Control` group inside a row named with a word before the date, and was read as `unclassified`. Single photos (`ChatLogContentPhoto`) were added. The date search was cut from 15 to 3 steps after it cost about 8 s per call without reaching the separator.

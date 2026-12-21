@@ -294,7 +294,6 @@ fn build_reports_built_or_the_blocked_reason_as_a_value_error() {
 fn tools_not_ported_yet_are_blocked_without_touching_the_app() {
     let qt = backend(FakeUia::default());
     let calls = [
-        qt.read_messages(SELF_TITLE, 5, 0, "").unwrap(),
         qt.load_more(SELF_TITLE, 1).unwrap(),
         qt.search_rooms("").unwrap(),
         qt.close_search(SELF_TITLE).unwrap(),
