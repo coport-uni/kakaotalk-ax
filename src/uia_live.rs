@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use windows_sys::core::{BSTR, GUID, HRESULT};
-use windows_sys::Win32::Foundation::{SysFreeString, SysStringLen, RECT};
+use windows_sys::Win32::Foundation::{SysAllocStringLen, SysFreeString, SysStringLen, RECT};
 use windows_sys::Win32::System::Com::{
     CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
 };
@@ -37,6 +37,11 @@ const IID_IUIAUTOMATION_VALUE_PATTERN: GUID =
     GUID::from_u128(0xa94cd8b1_0844_4cd6_9d2d_640537ab39e9);
 /// `UIA_ValuePatternId`.
 const UIA_VALUE_PATTERN_ID: i32 = 10002;
+/// `IID_IUIAutomationInvokePattern`.
+const IID_IUIAUTOMATION_INVOKE_PATTERN: GUID =
+    GUID::from_u128(0xfb377fbe_8ea6_46d5_9c73_6499642d3059);
+/// `UIA_InvokePatternId`.
+const UIA_INVOKE_PATTERN_ID: i32 = 10000;
 
 /// `IUnknown::Release`.
 const SLOT_RELEASE: usize = 2;
@@ -70,8 +75,12 @@ const SLOT_BOUNDING_RECTANGLE: usize = 43;
 const SLOT_WINDOW_VISUAL_STATE: usize = 10;
 /// `IUIAutomationWindowPattern::Close`.
 const SLOT_WINDOW_CLOSE: usize = 3;
+/// `IUIAutomationValuePattern::SetValue`.
+const SLOT_VALUE_SET_VALUE: usize = 3;
 /// `IUIAutomationValuePattern::get_CurrentValue`.
 const SLOT_VALUE_CURRENT_VALUE: usize = 4;
+/// `IUIAutomationInvokePattern::Invoke`.
+const SLOT_INVOKE: usize = 3;
 
 /// `WM_MOUSEMOVE`, `WM_LBUTTONDOWN`, `WM_LBUTTONUP`, `WM_LBUTTONDBLCLK`, `WM_MOUSEWHEEL`.
 const WM_MOUSEMOVE: u32 = 0x0200;
@@ -106,6 +115,7 @@ type PatternAsFn =
     unsafe extern "system" fn(*mut c_void, i32, *const GUID, *mut *mut c_void) -> HRESULT;
 type ReleaseFn = unsafe extern "system" fn(*mut c_void) -> u32;
 type NoArgFn = unsafe extern "system" fn(*mut c_void) -> HRESULT;
+type BstrArgFn = unsafe extern "system" fn(*mut c_void, BSTR) -> HRESULT;
 
 fn element_gone() -> KaxError {
     KaxError::blocked("uia_element_unavailable")
@@ -357,6 +367,58 @@ impl Session {
         }
         Ok(node)
     }
+
+    /// Collects every element of `element`'s tree, read `depth` levels down, for which
+    /// `target` holds on the element without its children.
+    fn collect(
+        &self,
+        element: ComPtr,
+        depth: usize,
+        target: &dyn Fn(&UiaNode) -> bool,
+        budget: &mut usize,
+        found: &mut Vec<ComPtr>,
+    ) -> Result<()> {
+        if *budget == 0 {
+            return Err(KaxError::runtime(
+                "RuntimeError",
+                format!("UIA tree has more than {MAX_TREE_NODES} elements"),
+            ));
+        }
+        *budget -= 1;
+        if depth > 0 {
+            let mut child = self.first_child(&element)?;
+            while let Some(current) = child {
+                child = self.next_sibling(&current)?;
+                self.collect(current, depth - 1, target, budget, found)?;
+            }
+        }
+        if target(&self.node(&element)?) {
+            found.push(element);
+        }
+        Ok(())
+    }
+
+    /// The pattern `id` (interface `iid`) of the one element of window `hwnd`, searched
+    /// `depth` levels down, for which `target` holds.
+    fn unique_pattern(
+        &self,
+        hwnd: usize,
+        depth: usize,
+        target: &dyn Fn(&UiaNode) -> bool,
+        id: i32,
+        iid: &GUID,
+    ) -> Result<ComPtr> {
+        let mut found = Vec::new();
+        let mut budget = MAX_TREE_NODES;
+        self.collect(self.element(hwnd)?, depth, target, &mut budget, &mut found)?;
+        match found.as_slice() {
+            [] => Err(element_gone()),
+            [one] => self
+                .pattern(one, id, iid)?
+                .ok_or_else(|| KaxError::blocked("uia_pattern_unavailable")),
+            _ => Err(KaxError::blocked("uia_element_not_unique")),
+        }
+    }
 }
 
 /// [`UiaApi`] over the live UIA client, with process lookup through [`Win32Live`].
@@ -473,6 +535,50 @@ impl UiaApi for UiaLive {
 
     fn last_input(&self) -> Result<u32> {
         Win32Api::last_input(&*self.win32)
+    }
+
+    fn set_value(
+        &self,
+        hwnd: usize,
+        depth: usize,
+        target: &dyn Fn(&UiaNode) -> bool,
+        text: &str,
+    ) -> Result<()> {
+        let session = Session::open()?;
+        let pattern = session.unique_pattern(
+            hwnd,
+            depth,
+            target,
+            UIA_VALUE_PATTERN_ID,
+            &IID_IUIAUTOMATION_VALUE_PATTERN,
+        )?;
+        let wide: Vec<u16> = text.encode_utf16().collect();
+        let value = unsafe { SysAllocStringLen(wide.as_ptr(), wide.len() as u32) };
+        if value.is_null() {
+            return Err(KaxError::runtime("MemoryError", "BSTR allocation failed"));
+        }
+        let hr = unsafe { pattern.slot::<BstrArgFn>(SLOT_VALUE_SET_VALUE)(pattern.0, value) };
+        unsafe { SysFreeString(value) };
+        if hr < 0 {
+            return Err(KaxError::blocked("uia_action_rejected"));
+        }
+        Ok(())
+    }
+
+    fn invoke(&self, hwnd: usize, depth: usize, target: &dyn Fn(&UiaNode) -> bool) -> Result<()> {
+        let session = Session::open()?;
+        let pattern = session.unique_pattern(
+            hwnd,
+            depth,
+            target,
+            UIA_INVOKE_PATTERN_ID,
+            &IID_IUIAUTOMATION_INVOKE_PATTERN,
+        )?;
+        let hr = unsafe { pattern.slot::<NoArgFn>(SLOT_INVOKE)(pattern.0) };
+        if hr < 0 {
+            return Err(KaxError::blocked("uia_action_rejected"));
+        }
+        Ok(())
     }
 }
 

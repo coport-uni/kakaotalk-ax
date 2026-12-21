@@ -306,13 +306,14 @@ fn tools_not_ported_yet_are_blocked_without_touching_the_app() {
 }
 
 #[test]
-fn sending_is_blocked_before_the_app_and_leaves_no_journal_record() {
+fn a_send_refused_before_dispatch_leaves_no_journal_record() {
     let root = tempfile::tempdir().unwrap();
     let qt = backend_in(ready_app(), root.path());
-    let op = "qt-phase-1";
-    let out = qt.send_message(SELF_TITLE, "hi", op, 0.0, true).unwrap();
+    let op = "qt-refused";
+    // The group chat window is minimized, so the send stops before the composer is touched.
+    let out = qt.send_message(GROUP_TITLE, "hi", op, 0.0, false).unwrap();
     assert_eq!(out["status"], "blocked");
-    assert_eq!(out["reason"], QT_UNSUPPORTED_REASON);
+    assert_eq!(out["reason"], "chat_window_minimized");
     assert_eq!(out["operationId"], op);
     assert_eq!(out["retrySafe"], false);
     // No record was written, so the id is still unknown to send_result.

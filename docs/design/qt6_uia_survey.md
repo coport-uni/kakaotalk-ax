@@ -138,6 +138,18 @@ Phase 3 of #12 (`claude_test/diag_qt_history`, self chat, text masked) added:
 - A team chat's room row is named `팀채팅, <title>, <n>명, ...`; its chat window's title is
   `<title>` alone.
 
+Phase 4 of #12 (`claude_test/diag_qt_send`, self chat, one test message sent) added:
+
+- The footer holds the `ChatInput` group with the composer, the three `GrayIconButton`s, the
+  opacity slider and `전송`. `전송` is disabled while the composer is empty.
+- `ValuePattern.SetValue` on the composer sets its text exactly, a line break included, and
+  enables `전송` within 300 ms; setting it to the empty string disables `전송` again. Nothing
+  is typed and the foreground window does not change.
+- `InvokePattern.Invoke` on `전송` sends the composer text and empties the composer within
+  300 ms. The message then shows as the newest row in `read_messages`, laid out as the user's
+  own. The first delegate in the raw view stayed the same for the 1.5 s the probe watched, so
+  the raw order is not a reliable sign of a new row; rows are compared by position instead.
+
 `WindowPattern.Close()` closes a chat window without input.
 
 ## 4. Consequences for `kax`

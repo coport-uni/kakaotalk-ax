@@ -248,3 +248,17 @@ Operator: write the 2026-12-21 permission into `CLAUDE.md`.
 
 - [x] `CLAUDE.md` Live App Testing rule 1: sends only to the self chat; reads in any room, preferring rooms with no unread messages; records that leave this PC show only shapes
 - [x] Commit, push, PR stacked on #16
+
+## 2026-12-22 | Phase 4 of #12: `send_message`, `send_result` on the Qt6 build (#20)
+
+Operator: continue with phase 4. Gate rows of `docs/verification/2026_12_17_windows_live_test.md`: `send_message` `require_self=true` (`observed_in_ax`, `nativeSendCalls: 1`, exactly one message in the chat afterwards), `send_result` (same outcome, read only), same `operation_id` (`deduplicated: true`, `nativeSendCalls: 0`), same id with other text (rejected). Sends go to the self chat only.
+
+- [x] `UiaApi::set_value` and `UiaApi::invoke` (Value and Invoke patterns) in the live COM client; defaults for fakes
+- [x] Probe (`claude_test/diag_qt_send`, self chat): SetValue sets the composer exactly (line break included) and enables `전송`; clearing disables it; Invoke on `전송` sent one test message and emptied the composer; `read_messages` showed it as the newest own row
+- [x] `src/qt_send.rs`: prepare (open chat window, not minimized, empty composer, `require_self`, baseline of the newest 6 row signatures), dispatch (set, read back, `전송` enabled, no user input, Invoke), confirmation from the newest 10 rows after the baseline's newest occurrence and an empty composer
+- [x] Tests (`tests/qt_send.rs`, 16 tests; `tests/qt_windows.rs` refused send without a journal record); `ax-api.md`; survey §3; `claude_test` README row
+- [x] Gates: `cargo test --locked` 381 passed, 1 ignored; clippy 22 distinct, none new; changed files rustfmt-clean
+- [x] Live, self chat only: the gate rows above, a two-line text, and a draft in the composer preserved (`existing_draft_preserved`, draft unchanged) — `observed_in_ax` with `nativeSendCalls: 1` (8.6 s and 7.8 s), `send_result` the same from the journal, `deduplicated: true` with 0 calls, other text `ValueError`, draft kept, exactly one of each test message afterwards
+- [ ] Commit, push, PR stacked on #19; tick Phase 4 above and on #12
+
+Not run live: `require_self=true` refused in a room that is not the self chat, because a fault there would send a message to other people; covered by `require_self_refuses_a_room_that_is_not_the_self_chat`.
