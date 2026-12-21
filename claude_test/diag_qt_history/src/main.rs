@@ -1,6 +1,7 @@
-//! Issue #12 diagnostic: with the self chat open, scrolls its message list up in steps and
-//! prints the direct children of the chat window with message text masked, then scrolls the
-//! same number of notches back down. Sends only wheel messages to the self chat window.
+//! Issue #12 diagnostic: with one chat window open (the self chat, or another room the operator
+//! allows reading), scrolls its message list up in steps and prints the direct children of the
+//! chat window with message text masked, then scrolls the same number of notches back down.
+//! Sends only wheel messages to that chat window.
 
 use std::sync::Arc;
 use std::thread::sleep;
@@ -82,7 +83,7 @@ fn main() {
         .unwrap()
         .into_iter()
         .find(|w| w.qml_class() == "NormalChatWindow")
-        .expect("open the self chat first");
+        .expect("open one chat window first");
     let tree = uia.tree(chat.hwnd, 4).unwrap();
     assert!(tree.contains_class("TalkProfile"));
     let footer = tree
