@@ -158,3 +158,31 @@ Plan update (2026-12-18, operator): merge PRs #3, #5, #8 and #10 into `main`, af
 Progress (2026-12-18): settings backed up to the scratchpad (`backup_20261218`). Registered with Claude Code using the extension's bundled `claude.exe` (no `claude` on `PATH`): `claude mcp get` shows `Scope: User config`, `Status: √ Connected`. Skill copied (3 files). This running session listed the `kakaotalk-ax` skill right after the copy, with no restart. Claude Desktop is the Microsoft Store build, is running, and reads `%APPDATA%\Claude\claude_desktop_config.json` (no `mcpServers` yet, written by the app today). Editing it while the app runs could be overwritten, so this waits for the operator to quit the app. Skill zip for the upload: `kakaotalk-ax-skill-upload.zip` in the scratchpad.
 
 Progress (2026-12-18): the operator's `/mcp` view in the VS Code extension shows `kakaotalk-ax` under User as Connected. At the operator's request, one message was sent to `<self>` through the MCP tools of this session: `open` ok with `isSelf: true`, `send` `observed_in_ax`, `nativeSendCalls: 1`. `close` was blocked once by `user_input_active`; on the retry the window was already closed. With Claude Desktop quit, `mcpServers` was added to its config file, every other key unchanged. Waiting for the operator to start the app and upload the skill.
+
+## 2026-12-21 | Connect kax to Claude Desktop on this PC (operator request)
+
+- [x] Check this host: toolchain, `kax.exe`, Claude Desktop config, KakaoTalk process — no Rust, no Build Tools, no `kax.exe`; Claude Desktop (Store build) has no `mcpServers`
+- [x] Check the KakaoTalk build against the Windows backend — 26.11.0.552, `KakaoTalkUI.exe`, Qt 6; only `Qt6103QWindowIcon` and `_q_titlebar` windows, while `win32_engine.rs` needs `EVA_Window_Dblclk` and `kakaotalk.exe`, so every call would fail
+- [x] gh issue — #12
+- [x] Operator decision: port the backend to the Qt6 build (UI Automation survey first), or connect from a PC with the classic `KakaoTalk.exe` — port it (operator, 2026-12-21), goal: restore the original features on this PC
+
+## 2026-12-21 | Port the Windows backend to the Qt6 KakaoTalk build (#12) — plan
+
+Operator request: work on this PC from now on; port `kax` to KakaoTalk 26.11 (Qt6,
+`KakaoTalkUI.exe`) and restore the original features, then use it from Claude Desktop.
+Live tests use only the self chat, with the operator's hands off the keyboard and mouse.
+Each phase is its own branch and PR (under about 400 lines where possible), verified live
+before its commit.
+
+- [x] Install the toolchain on this PC: rustup (stable 1.100.1, msvc) and VS 2022 Build Tools (C++); init the `external/commonclaude` submodule; baseline `cargo test --locked` — 305 passed, 1 ignored
+- [x] Read-only UIA survey of the Qt6 build: main window, room list, friends tab, self chat window, composer; restore the app afterwards — `docs/design/qt6_uia_survey.md`; app restored (chat closed, main window minimized again)
+- [ ] Phase 0: PR with the survey document and its `docs/README.md` row
+- [ ] Phase 1: UIA foundation: a `UiaApi` trait over the element tree with a COM implementation and a fake for tests; pick the Qt backend at run time when `KakaoTalkUI.exe` runs, keep the classic backend. Live rows: `--version`, `--help`, `build`; `status`, `ax-windows`
+- [ ] Phase 2: `rooms`, `folders`, `open_room`, `close_room`; self-chat detection. Live rows: `rooms` with the main window minimized (`main_window_not_visible`, as before; no automatic restore), `rooms` after restore, `rooms` `isSelf` (Finding 2: group rows must be `false`), `open_room` `require_self=true`, `close_room`, `user_input_active` guard
+- [ ] Phase 3: `read_messages` from `CommonChatItemDelegate` rows, snapshots, scrolling. Live rows: paging with one `snapshotId`, made-up `snapshot_id`, `ax-read` CLI
+- [ ] Phase 4: `send_message` / `send_result` through `SendEngine` (composer ValuePattern, `전송`). Live rows: `send_message` `require_self=true`, `send_result`, same `operation_id`, same id with other text; Finding 3 behaviour unchanged (shared code, out of scope)
+- [ ] Phase 5: `search_rooms`, `load_more`, `search_messages`, `close_search`, `read_many`, `members`. Live rows: `search_rooms` and clearing, `load_more` (also more than one page, not covered before), `search_messages` / `close_search`, `read_many`
+- [ ] Phase 6: `read_attachment`. Live rows: date row (`attachment_row_required`), image row, `ocr=true` (not covered before), off-screen row with scroll restore as in the #4 record; Finding 4 (calls 3 s apart and back to back)
+- [ ] Phase 7: MCP `initialize`, `tools/list` (18 tools), `tools/call`; the 13 error paths; register with Claude Desktop on this PC; skill, README and ax-api reference; record `docs/verification/<date>_qt6_live_test.md` in the same table form as `2026_12_17_windows_live_test.md`
+
+Acceptance (operator, 2026-12-21): the result table of `docs/verification/2026_12_17_windows_live_test.md` is the gate. Each phase ends only when its rows pass on the Qt build. Expected differences are recorded, not hidden (e.g. `rooms` `textExact: true` instead of OCR). `friends`, `open_friend_chat` and `friend_avatar` stay unsupported on Windows, as in the original; adding them is a separate decision.
