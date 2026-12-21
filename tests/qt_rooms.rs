@@ -637,3 +637,20 @@ fn a_notch_that_does_not_move_the_list_stops_the_open() {
     );
     assert!(log.iter().all(|l| !l.starts_with("double-click")));
 }
+
+#[test]
+fn a_team_chat_row_drops_its_mark_from_the_title() {
+    let row = parse_room_label(
+        "팀채팅, [Dev Team], 9명, 알림 꺼짐, see you, 오후 4:32",
+        rect_at(0),
+    );
+    assert!(row.team_chat);
+    assert_eq!(row.title, "[Dev Team]");
+    assert_eq!(row.member_count, Some(9));
+    assert!(row.muted);
+    assert_eq!(row.preview.as_deref(), Some("see you"));
+    assert!(row.has_title("[Dev Team]"));
+    assert!(!row.has_title("팀채팅"));
+    assert_eq!(row.to_public_json(0)["teamChat"], true);
+    assert!(!parse_room_label("팀채팅", rect_at(0)).team_chat);
+}

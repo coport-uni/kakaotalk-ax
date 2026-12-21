@@ -28,8 +28,6 @@ use crate::win32_rows::{attachment_type, is_date_line};
 
 /// QML class of a message row of the chat window.
 pub const MESSAGE_ROW_CLASS: &str = "CommonChatItemDelegate";
-/// QML class of the read-only Edit element that holds a message body.
-pub const MESSAGE_BODY_CLASS: &str = "TextArea";
 /// QML class of the group that shows a message's photos sent together.
 pub const IMAGES_CLASS: &str = "ChatLogContentImages";
 /// QML class of the group that shows a message's single photo.
@@ -39,6 +37,12 @@ pub const CHAT_FOOTER_CLASS: &str = "ChatViewFooterNormal";
 /// QML class of the room profile button in the chat window's header.
 pub const ROOM_PROFILE_CLASS: &str = "TalkProfile";
 
+/// Own balloons end close to the window's right edge, while others' start after a gap for
+/// the sender's profile picture on the left (survey §3). A row is the user's own when its
+/// gap on the left is more than this many times its gap on the right: on the survey host a
+/// long own message had 199 px against 43 px, and the widest message of others 123 px
+/// against at least 119 px.
+const OWN_SIDE_GAP_RATIO: i32 = 2;
 /// Levels below a chat window down to a message body: window, row, balloon, body.
 const MESSAGE_DEPTH: usize = 3;
 /// Pixels one wheel notch moves the chat's rows (measured on the survey host, survey §3).
@@ -84,9 +88,11 @@ pub struct QtMessageRow {
     pub time_text: Option<String>,
     /// `image` for a row that shows photos.
     pub attachment_type: Option<&'static str>,
-    /// Whether the balloon sits on the right, the user's own side; `None` for rows without
-    /// a balloon.
+    /// Whether the content sits on the right, the user's own side; `None` for rows without
+    /// message content.
     pub is_self: Option<bool>,
+    /// The sender's name, which the row's name puts before the body in others' messages.
+    pub sender: Option<String>,
     /// The rectangle of the row's balloon or image group, or of the row itself when it has
     /// neither. The content keeps its place and size whether or not the app exposes the
     /// row's delegate node, which it does for some sightings of a row and not for others.
@@ -123,6 +129,9 @@ impl QtMessageRow {
         if self.text.is_empty() {
             self.text.clone_from(&other.text);
         }
+        if self.sender.is_none() {
+            self.sender.clone_from(&other.sender);
+        }
     }
 
     fn snapshot_key(&self) -> Value {
@@ -154,11 +163,38 @@ fn split_time(name: &str) -> (&str, Option<&str>) {
     }
 }
 
-/// The first balloon or image group of `node`, the node itself when it is one.
+/// The element that holds the content of `node`: its first balloon, image or date group,
+/// or its body Edit where the body has no balloon around it (others' messages, survey §3);
+/// the node itself when it is one.
 fn content_group(node: &UiaNode) -> Option<&UiaNode> {
-    node.find_all(&|n| n.control_type == control_type::GROUP)
+    node.find_all(&|n| matches!(n.control_type, control_type::GROUP | control_type::EDIT))
         .into_iter()
         .next()
+}
+
+/// Splits the sender off a row label: the parts before `body` (a text row's exact body) or
+/// before the first attachment marker part. Returns the sender, if any, and the rest.
+fn split_sender<'a>(label: &'a str, body: Option<&str>) -> (Option<&'a str>, &'a str) {
+    if let Some(body) = body.filter(|b| !b.is_empty()) {
+        if label.starts_with(body) {
+            return (None, label);
+        }
+        return match label.find(&format!(", {body}")) {
+            Some(end) if end > 0 => (Some(&label[..end]), &label[end + 2..]),
+            _ => (None, label),
+        };
+    }
+    let mut start = 0;
+    for part in label.split(", ") {
+        if attachment_type(part).is_some() {
+            return match start {
+                0 => (None, label),
+                _ => (Some(&label[..start - 2]), &label[start..]),
+            };
+        }
+        start += part.len() + 2;
+    }
+    (None, label)
 }
 
 /// The row that `node` shows: a message row or a loose balloon or image group. `label` and
@@ -169,8 +205,10 @@ fn content_row(
     time: Option<&str>,
     window: &UiaRect,
 ) -> Option<QtMessageRow> {
+    // A body is a read-only Edit: `TextArea` in a balloon or a bare `TalkObjectText`
+    // (survey §3). The composer is an Edit too, but it sits in the footer, which is skipped.
     let bodies: Vec<&str> = node
-        .find_all(&|n| n.qml_class() == MESSAGE_BODY_CLASS)
+        .find_all(&|n| n.control_type == control_type::EDIT)
         .into_iter()
         .filter_map(|n| n.value.as_deref())
         .collect();
@@ -185,15 +223,17 @@ fn content_row(
         .map(|n| n.name.clone())
         .next()
         .or_else(|| is_date_line(label).then(|| label.to_string()));
-    let marker = attachment_type(label.split(", ").next().unwrap_or(""));
-    let (kind, text, attachment) = if !bodies.is_empty() {
-        ("text", bodies.join("\n"), None)
+    let body = (!bodies.is_empty()).then(|| bodies.join("\n"));
+    let (sender, rest) = split_sender(label, body.as_deref());
+    let marker = attachment_type(rest.split(", ").next().unwrap_or(""));
+    let (kind, text, attachment) = if let Some(body) = body {
+        ("text", body, None)
     } else if images {
-        ("attachment", label.to_string(), Some("image"))
+        ("attachment", rest.to_string(), Some("image"))
     } else if let Some(date) = date {
         ("date", date, None)
     } else if marker.is_some() {
-        ("attachment", label.to_string(), marker)
+        ("attachment", rest.to_string(), marker)
     } else if !label.is_empty() {
         ("unclassified", label.to_string(), None)
     } else {
@@ -206,9 +246,16 @@ fn content_row(
             .map(|c| c.name.clone())
     });
     let group = content_group(node);
-    // The app draws the user's own balloons right of the window's centre line.
     let is_self = match (kind, group) {
-        ("text" | "attachment", Some(g)) => Some(g.rect.center().0 > window.center().0),
+        ("text" | "attachment", Some(g)) => {
+            let left_gap = g.rect.left - window.left;
+            let right_gap = window.right - g.rect.right;
+            Some(left_gap > right_gap * OWN_SIDE_GAP_RATIO)
+        }
+        _ => None,
+    };
+    let sender = match kind {
+        "text" | "attachment" => sender.map(ToString::to_string),
         _ => None,
     };
     Some(QtMessageRow {
@@ -217,6 +264,7 @@ fn content_row(
         time_text,
         attachment_type: attachment,
         is_self,
+        sender,
         rect: group.map_or(node.rect, |g| g.rect),
     })
 }
@@ -413,7 +461,10 @@ pub fn rows_json(rows: &[QtMessageRow], self_chat_title: Option<&str>) -> Vec<Va
                 (false, _, _) => (Value::Null, Value::Null, Value::Null),
                 (true, Some(title), _) => (json!(true), json!(title), json!("self_chat")),
                 (true, None, Some(true)) => (json!(true), Value::Null, json!("self_layout")),
-                (true, None, Some(false)) => (json!(false), Value::Null, json!("not_own_layout")),
+                (true, None, Some(false)) => match &r.sender {
+                    Some(name) => (json!(false), json!(name), json!("row")),
+                    None => (json!(false), Value::Null, json!("not_own_layout")),
+                },
                 (true, None, None) => (Value::Null, Value::Null, Value::Null),
             };
             let attachments = match r.attachment_type {

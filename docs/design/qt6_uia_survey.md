@@ -128,6 +128,15 @@ Phase 3 of #12 (`claude_test/diag_qt_history`, self chat, text masked) added:
   room profile button and the footer, are read.
 - Reading the tree of the chat window to depth 3 and settling after a wheel step took about
   0.85 s per step on this host.
+- In a team chat (group room, read with the operator's leave), the bodies are not in balloons:
+  each row holds a read-only Edit `TalkObjectText` with the body as its value, next to its
+  time label. Others' rows are named `<sender>, <body>, <time>`, and the first row of a
+  sender's group also has the sender as a `BaseText` child. Others' bodies start 123 px from
+  the window's left edge (room for the profile picture); own bodies end 43 px from its right
+  edge. A loose `TalkObjectText` stands for a row without its delegate, like the loose
+  balloons of the self chat.
+- A team chat's room row is named `팀채팅, <title>, <n>명, ...`; its chat window's title is
+  `<title>` alone.
 
 `WindowPattern.Close()` closes a chat window without input.
 

@@ -47,6 +47,9 @@ const CACHE_PX: i32 = 600;
 /// Balloon columns of the surveyed window: the user's own on the right, others on the left.
 const OWN_BALLOON: (i32, i32) = (2629, 3049);
 const OTHER_BALLOON: (i32, i32) = (2420, 2840);
+/// Bare body columns of the surveyed group room: others' start at 2458 px, own end at 3052.
+const BARE_OTHER_LEFT: i32 = 2458;
+const BARE_RIGHT: i32 = 3052;
 const ROW_HEIGHT: i32 = 200;
 const OWN_NAME: &str = "Own Name";
 const DATE: &str = "2026년 12월 21일 일요일";
@@ -85,6 +88,12 @@ struct Msg {
     loose: bool,
     /// Shown with its delegate node only while the chat shows its newest row.
     flaky: bool,
+    /// Laid out as in the surveyed group room: a bare `TalkObjectText` body, no balloon, and
+    /// for others' messages the sender before the body in the row name.
+    sender: Option<String>,
+    bare: bool,
+    /// Content width for a bare body (balloons use the fixed columns).
+    width: i32,
     own: bool,
     height: i32,
 }
@@ -95,6 +104,9 @@ fn text(body: &str, time: &str) -> Msg {
         time: Some(time.to_string()),
         loose: false,
         flaky: false,
+        sender: None,
+        bare: false,
+        width: 0,
         own: true,
         height: ROW_HEIGHT,
     }
@@ -106,6 +118,9 @@ fn images(label: &str, time: &str) -> Msg {
         time: Some(time.to_string()),
         loose: false,
         flaky: false,
+        sender: None,
+        bare: false,
+        width: 0,
         own: true,
         height: ROW_HEIGHT * 2,
     }
@@ -117,6 +132,9 @@ fn date() -> Msg {
         time: None,
         loose: false,
         flaky: false,
+        sender: None,
+        bare: false,
+        width: 0,
         own: true,
         height: ROW_HEIGHT / 2,
     }
@@ -130,6 +148,18 @@ fn loose(mut msg: Msg) -> Msg {
 fn flaky(mut msg: Msg) -> Msg {
     msg.flaky = true;
     msg
+}
+
+/// A message of the surveyed group room's layout: from `sender`, or the user's own when
+/// `sender` is `None`, with a bare body `width` px wide.
+fn bare(sender: Option<&str>, body: &str, time: &str, width: i32) -> Msg {
+    Msg {
+        sender: sender.map(ToString::to_string),
+        bare: true,
+        width,
+        own: sender.is_none(),
+        ..text(body, time)
+    }
 }
 
 fn other(mut msg: Msg) -> Msg {
@@ -241,6 +271,43 @@ impl FakeChat {
             None => label.to_string(),
         };
         match &msg.content {
+            Content::Text(body) if msg.bare => {
+                // Others' bodies start after the avatar gap; own bodies end near the right.
+                let (left, right) = if msg.own {
+                    (BARE_RIGHT - msg.width, BARE_RIGHT)
+                } else {
+                    (BARE_OTHER_LEFT, BARE_OTHER_LEFT + msg.width)
+                };
+                let mut area = node(
+                    control_type::EDIT,
+                    "TalkObjectText_QMLTYPE_44",
+                    "",
+                    UiaRect {
+                        left,
+                        right,
+                        ..inner
+                    },
+                    vec![],
+                );
+                area.value = Some(body.clone());
+                let mut kids = Vec::new();
+                if let Some(sender) = &msg.sender {
+                    kids.push(node(
+                        control_type::TEXT,
+                        "BaseText_QMLTYPE_12",
+                        sender,
+                        UiaRect::default(),
+                        vec![],
+                    ));
+                }
+                kids.push(area);
+                kids.extend(time_node);
+                let name = match &msg.sender {
+                    Some(sender) => format!("{sender}, {}", with_time(body)),
+                    None => with_time(body),
+                };
+                (name, kids)
+            }
             Content::Text(body) => {
                 let mut area = node(control_type::EDIT, "TextArea_QMLTYPE_40", "", inner, vec![]);
                 area.value = Some(body.clone());
@@ -272,7 +339,11 @@ impl FakeChat {
                 );
                 let mut kids = vec![group];
                 kids.extend(time_node);
-                (with_time(label), kids)
+                let name = match &msg.sender {
+                    Some(sender) => format!("{sender}, {}", with_time(label)),
+                    None => with_time(label),
+                };
+                (name, kids)
             }
             Content::Date => {
                 let label = node(
@@ -921,4 +992,63 @@ fn rows_that_look_alike_do_not_outvote_the_expected_shift() {
     assert_eq!(measure_shift(&before, &after, NOTCH_PX), Some(NOTCH_PX));
     // At an end of the chat the notch moves the rows less; the common shift wins.
     assert_eq!(measure_shift(&before, &before, NOTCH_PX), Some(0));
+}
+
+#[test]
+fn group_room_messages_take_the_sender_from_the_row_name() {
+    let alice = "Alice Kim";
+    let app = Arc::new(FakeChat::new(vec![
+        bare(Some(alice), "hello, all", "오후 7:26", 70),
+        flaky(bare(Some(alice), "second", "오후 7:26", 200)),
+        // The widest message of others still starts after the avatar gap.
+        bare(Some(alice), "a long message from Alice", "오후 7:27", 518),
+        bare(None, "a long reply of mine", "오후 7:29", 518),
+        bare(None, "ok", "오후 7:30", 60),
+        Msg {
+            sender: Some(alice.to_string()),
+            own: false,
+            ..images("사진, 묶어보내기 2장", "오후 7:31")
+        },
+    ]));
+    app.st.lock().unwrap().self_chat = false;
+    let qt = backend(Arc::clone(&app));
+    let out = qt.read_messages(OWN_NAME, 6, 0, "").unwrap();
+    assert_eq!(out["status"], "ok", "{out}");
+    assert_eq!(out["unclassifiedRowCount"], 0);
+    let items = out["items"].as_array().unwrap();
+    let texts: Vec<&str> = items.iter().map(|i| i["text"].as_str().unwrap()).collect();
+    assert_eq!(
+        texts,
+        vec![
+            "hello, all",
+            "second",
+            "a long message from Alice",
+            "a long reply of mine",
+            "ok",
+            "사진, 묶어보내기 2장"
+        ]
+    );
+    for i in [0, 2] {
+        assert_eq!(items[i]["isSelf"], false, "{}", items[i]);
+        assert_eq!(items[i]["sender"], alice);
+        assert_eq!(items[i]["senderSource"], "row");
+    }
+    // Seen only without its delegate node, so its name, and with it the sender, is unknown.
+    assert_eq!(items[1]["isSelf"], false);
+    assert_eq!(items[1]["sender"], Value::Null);
+    assert_eq!(items[1]["senderSource"], "not_own_layout");
+    for i in [3, 4] {
+        assert_eq!(items[i]["isSelf"], true, "{}", items[i]);
+        assert_eq!(items[i]["sender"], Value::Null);
+        assert_eq!(items[i]["senderSource"], "self_layout");
+    }
+    // The sender comes off the photo row's label before the `사진` marker.
+    assert_eq!(items[5]["kind"], "attachment");
+    assert_eq!(items[5]["isSelf"], false);
+    assert_eq!(items[5]["sender"], alice);
+    assert_eq!(
+        items[5]["attachments"][0]["description"],
+        "사진, 묶어보내기 2장"
+    );
+    assert_eq!(out["coverage"]["scrollRestored"], true);
 }

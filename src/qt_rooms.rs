@@ -39,6 +39,8 @@ pub struct QtRoomRow {
     pub muted: bool,
     /// Whether this is the self chat (`나와의 채팅`).
     pub is_self: bool,
+    /// Whether the label starts with `팀채팅`, the mark of a team chat; the title follows it.
+    pub team_chat: bool,
     /// The row's rectangle on screen.
     pub rect: UiaRect,
 }
@@ -48,7 +50,12 @@ impl QtRoomRow {
     /// the title followed by the part separator. This does not depend on how the rest of the
     /// label splits.
     pub fn has_title(&self, title: &str) -> bool {
-        self.label
+        let label = if self.team_chat {
+            &self.label[TEAM_CHAT_PART.len() + PART_SEPARATOR.len()..]
+        } else {
+            self.label.as_str()
+        };
+        label
             .strip_prefix(title)
             .is_some_and(|rest| rest.starts_with(PART_SEPARATOR))
     }
@@ -62,6 +69,7 @@ impl QtRoomRow {
             "unread": self.unread_count > 0,
             "unreadCount": self.unread_count,
             "isSelf": self.is_self,
+            "teamChat": self.team_chat,
             "label": self.label,
             "textExact": true,
             "source": ROOM_ROW_SOURCE,
@@ -91,6 +99,9 @@ fn unread_pattern() -> &'static Regex {
 
 /// Label text for rooms with notifications off.
 const MUTED_PART: &str = "알림 꺼짐";
+/// First label part of a team chat row, before the title (seen on the survey host's two team
+/// chats: `팀채팅, <title>, <n>명, ...`); the chat window's title is the title alone.
+const TEAM_CHAT_PART: &str = "팀채팅";
 
 fn is_marker(part: &str) -> bool {
     part == MUTED_PART || member_pattern().is_match(part) || unread_pattern().is_match(part)
@@ -99,6 +110,10 @@ fn is_marker(part: &str) -> bool {
 /// Splits a row's accessible name into a [`QtRoomRow`] at `rect`.
 pub fn parse_room_label(label: &str, rect: UiaRect) -> QtRoomRow {
     let mut parts: Vec<&str> = label.split(PART_SEPARATOR).collect();
+    let team_chat = parts.len() > 1 && parts[0] == TEAM_CHAT_PART;
+    if team_chat {
+        parts.remove(0);
+    }
     let time = match parts.last() {
         Some(last) if parts.len() > 1 && time_pattern().is_match(last) => {
             parts.pop().map(str::to_string)
@@ -114,6 +129,7 @@ pub fn parse_room_label(label: &str, rect: UiaRect) -> QtRoomRow {
         unread_count: 0,
         muted: false,
         is_self: parts.first() == Some(&SELF_ROOM_TITLE),
+        team_chat,
         rect,
     };
     let join = |slice: &[&str]| (!slice.is_empty()).then(|| slice.join(PART_SEPARATOR));

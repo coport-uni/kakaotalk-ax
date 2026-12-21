@@ -230,3 +230,14 @@ Operator: continue with phase 3. Gate rows of `docs/verification/2026_12_17_wind
 - [x] Commit, push, PR stacked on #15; tick Phase 3 above and on #12 — e329059, PR #16
 
 Progress (2026-12-21): the first live gate failed: page 2 returned `snapshot_changed` and page 1 did not restore the scroll. A row has its delegate node in some sightings and not in others, so its time, label and rectangle changed between frames; rows are now matched by their content group and merged across sightings. The second run placed a photo row among older text rows: three photos of one size paired with each other at wrong shifts; the shift a notch should make now wins when a row shows it. No date row was found at first: the separator is a `Control` group inside a row named with a word before the date, and was read as `unclassified`. Single photos (`ChatLogContentPhoto`) were added. The date search was cut from 15 to 3 steps after it cost about 8 s per call without reaching the separator.
+
+## 2026-12-21 | Phase 3 of #12, follow-up: `read_messages` in other rooms
+
+Operator: reading other rooms is fine (sending stays in the self chat). Covers the PR #16 limits "others' balloons only unit-tested" and "sender names not read".
+
+- [x] Pick a group room with no unread messages (no read state changes); probe its message rows with `claude_test/diag_qt_history` (shapes only): a team chat; bodies are bare `TalkObjectText` Edits, others' rows are named `<sender>, <body>, <time>`
+- [x] Read sender names from the row name (`senderSource: "row"`); `isSelf` from the left and right gaps instead of the centre line; bodies from any Edit; team chat rows (`팀채팅, <title>, ...`) give the bare title (`teamChat`)
+- [x] Tests (`qt_messages` 22, `qt_rooms` 24), `ax-api.md`, survey §3; gates: `cargo test --locked` 365 passed, 1 ignored; clippy 22 distinct, none new; changed files rustfmt-clean
+- [x] Live: `read_messages` in that room: 12 of 26 rows, 0 unclassified, others `isSelf: false` with a sender, own `isSelf: true`, times in order, scroll restored; self chat gate rerun unchanged (same `snapshotId`); push to PR #16, update #17
+
+Progress (2026-12-21): the first `open_room` of the team chat stopped with `target_room_title_mismatch` (window closed again; the room had no unread messages): its row label starts with `팀채팅`, which the title split kept. The first read of the room had 20 of 23 rows `unclassified`: its bodies are `TalkObjectText` Edits without a balloon, which the parser did not take as bodies.
