@@ -38,6 +38,7 @@ UIA `Name` is `카카오톡`. Patterns: Window, Value, Transform.
 | Room row                                 | ListItem / `ChatRoomItemDelegate`               | Invoke, Value, SelectionItem | No children. `Name` joins with `, `: title, `<n>명` for group rooms only, last message, time (`오전/오후 h:mm` on all 11 rows seen); the self chat starts with `나와의 채팅,` |
 | Window buttons                           | Button / `ControlButton` `최소화`, `최대화`, `닫기` | Invoke              | |
 | Bottom buttons                           | Button / `BottomIconButton` (`카카오 이모티콘샵`, `알림 켜짐`, `설정`) | Invoke | |
+| Ad banner                                | Window / `QQuickWindowQmlImpl` `KakaoTalkUI`, child of the main window | Window | Seen on the second look only, across the bottom 200 px; holds a `Chrome_WidgetWin_0` web view |
 
 Friends tab, after Invoke on `친구`:
 
@@ -53,6 +54,13 @@ Friends tab, after Invoke on `친구`:
 
 - Invoke and `SelectionItem.Select` on a room row do nothing: the row is neither opened nor
   selected. Opening a room takes a real double-click on the row.
+- The double-click opens the room only when the main window is in the foreground and the
+  cursor has moved over the row first. A cursor set straight onto the row and clicked, or a
+  first click that only brings the window to the front, opened nothing in two tries; moving
+  the cursor across the list onto the row, waiting 300 ms and double-clicking (press 40 ms,
+  gap 90 ms) opened it, as did the first open that followed wheel scrolling over the list.
+  `AutomationElement.SetFocus()` on the main window brought it to the front; between two
+  tool calls the foreground went back to another window.
 - The room list has no Scroll pattern. It scrolls with the mouse wheel over the list.
 - While the main window is minimized, UIA still serves the tree, but every
   `BoundingRectangle` is stale, and hit tests land on whatever window is on top. The window
