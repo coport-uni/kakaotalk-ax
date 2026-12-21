@@ -230,3 +230,8 @@ kax ax-call METHOD --args-file /absolute/path/arguments.json
 - **Windows 안전장치**:
   - 미실행(`app_not_running`), 미로그인(`not_logged_in`), 잠금모드(`lock_mode_active`), 모달(`modal_dialog_present`), 동명 열린 창(`target_room_window_ambiguous`), 기존 초안(`existing_draft_preserved`) 시 차단합니다.
   - 포커스·클립보드 개입 직전 사용자의 실시간 입력이 감지되면 작업을 끊지 않고 `user_input_active`로 중단하며, 사용 후 포커스와 다중 포맷 클립보드를 복원합니다.
+- **Windows 카카오톡 26.x (Qt6, `KakaoTalkUI.exe`, 이 포크 #12에서 이식 중)**:
+  - 호출마다 실행 중인 카카오톡을 확인해 `KakaoTalkUI.exe`가 있으면 UI Automation 백엔드(`source: "windows_uia"`), 없으면 위의 Win32 백엔드를 씁니다.
+  - 현재 지원: `build`, `windows`(`status`·`ax-windows`). `send_message`·`send_result`는 전송 기록(중복 방지, `operation_id` 충돌 거부, 기록 조회)만 처리하고 앱에는 손대지 않으며 새 기록을 남기지 않습니다. 나머지 도구와 실제 전송은 Win32 백엔드와 같은 인수 검증 뒤 `qt_build_unsupported`로 차단합니다.
+  - `main_window_not_visible`: 프로세스는 있으나 메인 창 UIA 요소가 없음(예: 트레이로 닫음). `uia_unavailable`: UI Automation 클라이언트를 만들 수 없음. `uia_element_unavailable`: 읽던 창·요소가 사라짐.
+  - 미로그인(`not_logged_in`)은 메인 창에 사이드 탭(`TabMenuButton`)이 없을 때, 모달(`modal_dialog_present`)은 메인 창·대화창이 아닌 최상위 UIA 요소가 있거나 창이 비활성일 때로 판정합니다. 로그인 화면·잠금 모드·알림 팝업에서는 아직 확인하지 않았습니다.

@@ -7,7 +7,11 @@ pub mod macos_rows;
 #[cfg(target_os = "macos")]
 pub mod macos_live;
 pub mod mcp;
+pub mod qt_engine;
 pub mod state;
+pub mod uia_api;
+#[cfg(target_os = "windows")]
+pub mod uia_live;
 pub mod validation;
 pub mod win32_api;
 pub mod win32_attachment;
