@@ -180,6 +180,13 @@ struct State {
     jump_px: Option<i32>,
     /// The newest row keeps a stale rectangle far below while it is not realised.
     stale_newest: bool,
+    /// A row cut by the viewport's top edge is created only after the first wheel notch.
+    late_edge_row: bool,
+    /// After the first wheel notch the newest row shows only as a bare 32 px text element,
+    /// like an emoticon row seen live without its delegate.
+    newest_degrades: bool,
+    /// Downward notches the fake drops, so that a restore falls short.
+    lost_down_notches: i32,
     input_tick: u32,
     user_types_after_idle: bool,
     /// Messages that arrive once this many wheel notches were posted.
@@ -203,6 +210,9 @@ impl FakeChat {
                 obscured: false,
                 jump_px: None,
                 stale_newest: false,
+                late_edge_row: false,
+                newest_degrades: false,
+                lost_down_notches: 0,
                 input_tick: 0,
                 user_types_after_idle: false,
                 arriving: None,
@@ -417,6 +427,25 @@ impl FakeChat {
                 rect.top = FOOTER_TOP + st.offset * 2 + 1000;
                 rect.bottom = rect.top + msg.height;
             }
+            let cut_by_top = rect.top < PROFILE_RECT.bottom && rect.bottom > PROFILE_RECT.bottom;
+            if st.late_edge_row && st.wheels.is_empty() && cut_by_top {
+                continue;
+            }
+            if st.newest_degrades && !st.wheels.is_empty() && i == newest {
+                let bare = UiaRect {
+                    top: rect.bottom - 44,
+                    bottom: rect.bottom - 12,
+                    ..rect
+                };
+                children.push(node(
+                    control_type::TEXT,
+                    "BaseText_QMLTYPE_12",
+                    "이모티",
+                    bare,
+                    vec![],
+                ));
+                continue;
+            }
             let (name, kids) = Self::message_nodes(msg, rect);
             if msg.loose || (msg.flaky && st.offset != 0) {
                 children.extend(kids);
@@ -538,6 +567,12 @@ impl UiaApi for FakeChat {
         assert_eq!(hwnd, CHAT_HWND);
         let mut st = self.st.lock().unwrap();
         st.wheels.push(notches);
+        let mut notches = notches;
+        if notches < 0 && st.lost_down_notches > 0 {
+            let lost = st.lost_down_notches.min(-notches);
+            st.lost_down_notches -= lost;
+            notches += lost;
+        }
         let moved = match st.jump_px {
             Some(px) => px * notches.signum(),
             None => notches * NOTCH_PX,
@@ -1051,4 +1086,41 @@ fn group_room_messages_take_the_sender_from_the_row_name() {
         "사진, 묶어보내기 2장"
     );
     assert_eq!(out["coverage"]["scrollRestored"], true);
+}
+
+#[test]
+fn a_row_on_the_top_edge_created_by_the_scroll_does_not_fail_the_restore_check() {
+    let app = Arc::new(FakeChat::new(eleven_rows()));
+    app.st.lock().unwrap().late_edge_row = true;
+    let out = backend(Arc::clone(&app))
+        .read_messages(OWN_NAME, 8, 0, "")
+        .unwrap();
+    assert_eq!(out["status"], "ok");
+    assert_eq!(app.offset(), 0);
+    assert_eq!(out["coverage"]["scrollRestored"], true);
+}
+
+#[test]
+fn a_newest_row_that_comes_back_without_its_delegate_does_not_fail_the_restore_check() {
+    let app = Arc::new(FakeChat::new(eleven_rows()));
+    app.st.lock().unwrap().newest_degrades = true;
+    let out = backend(Arc::clone(&app))
+        .read_messages(OWN_NAME, 8, 0, "")
+        .unwrap();
+    assert_eq!(out["status"], "ok");
+    assert_eq!(app.offset(), 0);
+    assert_eq!(out["coverage"]["scrollRestored"], true);
+}
+
+#[test]
+fn a_restore_that_falls_short_is_reported() {
+    let app = Arc::new(FakeChat::new(eleven_rows()));
+    // Every notch back down is lost, more than the one-step overshoot of the restore.
+    app.st.lock().unwrap().lost_down_notches = 1000;
+    let out = backend(Arc::clone(&app))
+        .read_messages(OWN_NAME, 8, 0, "")
+        .unwrap();
+    assert_eq!(out["status"], "ok");
+    assert_ne!(app.offset(), 0);
+    assert_eq!(out["coverage"]["scrollRestored"], false);
 }
