@@ -514,6 +514,21 @@ fn require_self_refuses_a_room_that_is_not_the_self_chat() {
 }
 
 #[test]
+fn require_self_is_checked_before_the_composer() {
+    let app = Arc::new(FakeChat::new(four_rows()).with(|st| {
+        st.self_chat = false;
+        st.composer = "draft".to_string();
+    }));
+    let (qt, _root) = backend(Arc::clone(&app));
+    let out = qt
+        .send_message(OWN_NAME, "hello", "op-order", WAIT, true)
+        .unwrap();
+    assert_eq!(status(&out), ("blocked", "self_chat_unverified"));
+    assert_eq!(app.composer(), "draft");
+    assert_eq!(app.invokes(), 0);
+}
+
+#[test]
 fn a_closed_chat_window_is_not_opened_for_sending() {
     let app = Arc::new(FakeChat::new(four_rows()).with(|st| st.open = false));
     let (qt, _root) = backend(Arc::clone(&app));
