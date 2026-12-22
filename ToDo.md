@@ -295,4 +295,18 @@ Operator: continue with what earlier phases left unverified; merge the PRs that 
 - [x] #16: 1:1 room read of 40: 9 of 10 others' rows with the friend as `sender` (`row`), 1 `not_own_layout`; emoticon attachments; `topReached` not reached. Found `scrollRestored: false` with every row back in place (`claude_test/diag_qt_restore`): an edge row created by the scroll, an emoticon row back without its delegate. Restore check now judged by row places (4960b9c); live 40, 10 and self chat 11 all `scrollRestored: true`
 - [x] #23: a search left open is put back by `open_room` (`roomSearchRestored: true`, same query); unit test for `room_search_not_observed`
 - [x] Gates on the top branch: `cargo test --locked` 392 passed, 1 ignored; clippy 22 distinct, none new; changed files rustfmt-clean
-- [ ] Update the PR bodies; ask the operator about what cannot run here (login screen, lock mode, the classic app, a message arriving from someone else, two rooms with one title) and about the active Release workflow before merging #14 onwards
+- [x] Update the PR bodies; ask the operator about what cannot run here (login screen, lock mode, the classic app, a message arriving from someone else, two rooms with one title) and about the active Release workflow before merging #14 onwards — operator: accept them as documented limits, no release
+
+## 2026-12-22 | Merge the Qt6 stack, check `kax` from Claude Code, register it in Claude Desktop
+
+Operator: do not release; merge every PR into `main`; check by sending a message to the self chat from Claude Code; register the server in Claude Desktop.
+
+- [x] Release workflow disabled (`gh workflow disable Release`: `disabled_manually`), matching the Fork-Only Rule; no run started by the merges
+- [x] Merged #14, #15, #16, #19, #21, #23 into `main` with merge commits, retargeting each next PR to `main` before its base branch was deleted; merged branches deleted locally and on `origin`
+- [x] `main` (22d7d97): `cargo test --locked` 392 passed, 1 ignored
+- [x] `cargo install --path . --locked` (`kax 1.0.11`); `claude mcp add --scope user` `kakaotalk-ax`: `Connected`
+- [x] Headless Claude Code session allowed only the `kakaotalk-ax` tools: open the self chat with `require_self`, send one line, read, close — `observed_in_ax` with one send, newest row own, window closed
+- [x] Claude Desktop: `mcpServers.kakaotalk-ax` added to `%APPDATA%\Claude\claude_desktop_config.json` (other keys unchanged, backup kept outside the repository)
+- [x] Claude Desktop restarted by the operator (quit from the tray; closing the window only hides it): log `Connected to kakaotalk-ax (18 tools)`, `kax mcp` started by Desktop
+- [x] ToDo entry and PR (#25)
+
