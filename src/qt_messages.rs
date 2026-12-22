@@ -369,6 +369,32 @@ pub fn measure_shift(
         .map(|(shift, _)| shift)
 }
 
+/// Returns whether `after` shows the rows of `before` at their places: more than half of the
+/// rows of `before` wholly inside `viewport` are found in `after` with the same content
+/// within [`SAME_ROW_TOLERANCE_PX`]. Seen live in a 1:1 room (#24), a frame read after a
+/// scroll was undone can differ from the one read before it although no row moved: a row cut
+/// by the viewport's edge is created only once it has been scrolled near, and an emoticon row
+/// can come back as a bare 32 px element without its delegate. A scroll that was not undone
+/// moves every row, by at least one 120 px notch, so it cannot pass.
+fn same_view(before: &[QtMessageRow], after: &[QtMessageRow], viewport: &UiaRect) -> bool {
+    let inside: Vec<&QtMessageRow> = before
+        .iter()
+        .filter(|r| viewport.contains(&r.rect))
+        .collect();
+    if inside.is_empty() {
+        return !after.iter().any(|r| viewport.contains(&r.rect));
+    }
+    let placed = inside
+        .iter()
+        .filter(|r| {
+            after.iter().any(|a| {
+                a.same_content(r) && (a.rect.top - r.rect.top).abs() <= SAME_ROW_TOLERANCE_PX
+            })
+        })
+        .count();
+    placed * 2 > inside.len()
+}
+
 /// Returns whether two frames show the same rows at the same places.
 fn same_frame(a: &[QtMessageRow], b: &[QtMessageRow]) -> bool {
     a.len() == b.len()
@@ -496,6 +522,8 @@ pub fn rows_json(rows: &[QtMessageRow], self_chat_title: Option<&str>) -> Vec<Va
 /// The chat window a `read_messages` call works in.
 struct ChatView {
     hwnd: usize,
+    /// The message viewport, between the room profile button and the footer.
+    viewport: UiaRect,
     /// Where wheel messages are posted: the centre of the message viewport.
     point: (i32, i32),
     /// Notches per wheel step: two thirds of a viewport, so that consecutive frames share a
@@ -623,7 +651,7 @@ impl<U: UiaApi> QtKakao<U> {
             Some(f) => f,
             None => self.chat_frame(view.hwnd)?,
         };
-        Ok(same_frame(&frame, start))
+        Ok(same_view(&frame, start, &view.viewport))
     }
 
     /// `read_messages` without its argument checks.
@@ -675,6 +703,7 @@ impl<U: UiaApi> QtKakao<U> {
             message_viewport(&tree).ok_or_else(|| KaxError::blocked("chat_view_unavailable"))?;
         let view = ChatView {
             hwnd: chat.hwnd,
+            viewport,
             point: viewport.center(),
             step: (viewport.height() * 2 / 3 / NOTCH_PX).max(1),
         };
