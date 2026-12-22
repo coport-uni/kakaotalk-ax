@@ -28,6 +28,9 @@ pub mod control_type {
 
 /// QML class prefix of the main window.
 pub const MAIN_WINDOW_CLASS: &str = "MainWindow";
+/// QML class prefix of the login window, a top-level window shown instead of the main window
+/// while logged out (live, 2026-12-22).
+pub const LOGIN_WINDOW_CLASS: &str = "LoginWindow";
 /// QML class prefix of a chat room window.
 pub const CHAT_WINDOW_CLASS: &str = "NormalChatWindow";
 /// QML class prefix of the side tab buttons (`친구`, `채팅`, `더보기`), present once logged in.

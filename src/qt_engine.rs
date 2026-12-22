@@ -22,7 +22,8 @@ use crate::macos_ax_logic::{MAX_MEMBER_LIMIT, MAX_ROOM_SCROLL_LIMIT};
 use crate::qt_send::QtSendAdapter;
 use crate::state::{default_send_state_root, default_ui_root, ui_session};
 use crate::uia_api::{
-    UiaApi, UiaNode, WindowState, CHAT_WINDOW_CLASS, MAIN_WINDOW_CLASS, SIDE_TAB_CLASS,
+    UiaApi, UiaNode, WindowState, CHAT_WINDOW_CLASS, LOGIN_WINDOW_CLASS, MAIN_WINDOW_CLASS,
+    SIDE_TAB_CLASS,
 };
 use crate::validation::{
     validate_integer, validate_output_path, validate_query_text, validate_snapshot_id_win32,
@@ -125,21 +126,24 @@ impl<U: UiaApi> QtKakao<U> {
     ///
     /// # Errors
     ///
-    /// `app_not_running` when no `KakaoTalkUI.exe` runs, `main_window_not_visible` when it
-    /// runs without a main window (for example closed to the tray), `app_window_ambiguous`
-    /// when more than one main window is found.
+    /// `app_not_running` when no `KakaoTalkUI.exe` runs, `not_logged_in` when it shows the
+    /// login window instead of a main window, `main_window_not_visible` when it runs without
+    /// either (for example closed to the tray), `app_window_ambiguous` when more than one main
+    /// window is found.
     pub fn app(&self) -> Result<QtApp> {
         let processes = self.api.qt_processes();
         if processes.is_empty() {
             return Err(KaxError::blocked("app_not_running"));
         }
         let mut apps = Vec::new();
+        let mut login_shown = false;
         for (pid, created) in processes {
             let (mains, others): (Vec<UiaNode>, Vec<UiaNode>) = self
                 .api
                 .top_level(pid)?
                 .into_iter()
                 .partition(|w| w.qml_class() == MAIN_WINDOW_CLASS);
+            login_shown |= others.iter().any(|w| w.qml_class() == LOGIN_WINDOW_CLASS);
             for main in mains {
                 apps.push(QtApp {
                     pid,
@@ -150,6 +154,7 @@ impl<U: UiaApi> QtKakao<U> {
             }
         }
         match apps.len() {
+            0 if login_shown => Err(KaxError::blocked("not_logged_in")),
             0 => Err(KaxError::blocked("main_window_not_visible")),
             1 => Ok(apps.remove(0)),
             _ => Err(KaxError::blocked("app_window_ambiguous")),

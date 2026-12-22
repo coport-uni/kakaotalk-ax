@@ -16,6 +16,11 @@ syllable, `L` Latin letter, `9` digit).
 | UIA framework   | `FrameworkId = Qt`, served by Qt's own UIA provider                   |
 | Top windows     | `Qt6103QWindowIcon` (Win32 class); UIA class `MainWindow_QMLTYPE_171`, chat windows `NormalChatWindow_QMLTYPE_358` |
 
+While logged out the process shows a top-level `LoginWindow_QMLTYPE_0` instead of the main
+window: account and password fields, `로그인`, `QR코드 로그인` and `자동로그인`. When another
+device's login ended the session, a `TalkMsgBox` with `확인` sits inside it. `kax` reports this
+window as `not_logged_in` (live, 2026-12-22).
+
 There are no child HWNDs. The classic backend (`src/win32_engine.rs`) looks for the process
 `kakaotalk.exe` and the classes `EVA_Window_Dblclk`, `EVA_VH_ListControl_Dblclk` and
 `RICHEDIT50W`. None of them exist in this build, so no part of the classic backend can run.
