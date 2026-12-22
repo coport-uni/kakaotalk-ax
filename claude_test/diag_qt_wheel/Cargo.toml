@@ -1,0 +1,14 @@
+# One-off diagnostic for issue #12: why a wheel message posted by kax does not
+# scroll the Qt6 room list while the same message from PowerShell does.
+# Not part of the kax build.
+[package]
+name = "diag_qt_wheel"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+kakaotalk-ax = { path = "../.." }
+
+# Keep this package out of any workspace lookup from the parent crate.
+[workspace]

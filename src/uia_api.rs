@@ -32,6 +32,17 @@ pub const MAIN_WINDOW_CLASS: &str = "MainWindow";
 pub const CHAT_WINDOW_CLASS: &str = "NormalChatWindow";
 /// QML class prefix of the side tab buttons (`친구`, `채팅`, `더보기`), present once logged in.
 pub const SIDE_TAB_CLASS: &str = "TabMenuButton";
+/// QML class prefix of the chat room list in the main window's `채팅` tab.
+pub const ROOM_LIST_CLASS: &str = "ChatRoomList";
+/// QML class prefix of one row of the chat room list.
+pub const ROOM_ROW_CLASS: &str = "ChatRoomItemDelegate";
+/// QML class prefix of a chat window's message composer.
+pub const COMPOSER_CLASS: &str = "TextObjectTextArea";
+/// Title of the self chat in the room list; its chat window carries the user's own name.
+pub const SELF_ROOM_TITLE: &str = "나와의 채팅";
+/// Name of the room profile button in the self chat's window (survey §3). Other rooms name
+/// this button after the room instead.
+pub const SELF_PROFILE_LABEL: &str = "나와의 채팅, 채팅방 프로필";
 
 /// Suffixes Qt appends to a QML type's name when it registers the type. The numbers follow
 /// the registration order and can change with any app update.
@@ -63,6 +74,19 @@ pub struct UiaRect {
 }
 
 impl UiaRect {
+    /// The centre point, rounded towards the top left.
+    pub fn center(&self) -> (i32, i32) {
+        ((self.left + self.right) / 2, (self.top + self.bottom) / 2)
+    }
+
+    /// Returns whether `inner` lies completely inside this rectangle.
+    pub fn contains(&self, inner: &UiaRect) -> bool {
+        inner.left >= self.left
+            && inner.right <= self.right
+            && inner.top >= self.top
+            && inner.bottom <= self.bottom
+    }
+
     /// Width in pixels, zero for an inverted rectangle.
     pub fn width(&self) -> i32 {
         (self.right - self.left).max(0)
@@ -109,6 +133,9 @@ pub struct UiaNode {
     pub enabled: bool,
     /// Native window handle; zero for Qt Quick items inside a window.
     pub hwnd: usize,
+    /// UIA `ValuePattern.CurrentValue` of an Edit element (the composer, a message body);
+    /// `None` for other control types and when the element has no Value pattern.
+    pub value: Option<String>,
     /// Child elements in UIA's raw view order; empty when not read.
     pub children: Vec<UiaNode>,
 }
@@ -169,6 +196,54 @@ pub trait UiaApi: Send + Sync {
     /// Returns `uia_element_unavailable` (blocked) when the window is gone or has no Window
     /// pattern.
     fn window_state(&self, hwnd: usize) -> Result<WindowState>;
+
+    /// Closes the top-level window `hwnd` through its Window pattern, as its `닫기` button
+    /// would, without input.
+    ///
+    /// # Errors
+    ///
+    /// Returns `uia_element_unavailable` (blocked) when the window is gone or has no Window
+    /// pattern.
+    fn close_window(&self, hwnd: usize) -> Result<()>;
+
+    /// Posts a mouse move and a left double-click at screen point `(x, y)` to window `hwnd`.
+    /// Posted messages neither move the cursor nor change the foreground window (survey §2).
+    ///
+    /// # Errors
+    ///
+    /// Returns `window_geometry_unavailable` or `win32_message_rejected` (blocked) when the
+    /// point cannot be mapped or a message cannot be posted.
+    fn post_double_click(&self, hwnd: usize, x: i32, y: i32) -> Result<()>;
+
+    /// The top-level window at screen point `(x, y)`, as `WindowFromPoint` and
+    /// `GetAncestor(GA_ROOT)` report it; 0 when there is none.
+    fn window_at(&self, x: i32, y: i32) -> usize;
+
+    /// Posts `notches` mouse wheel steps at screen point `(x, y)` to window `hwnd`: positive
+    /// scrolls up (towards the top of a list), negative down. Qt applies a wheel message to
+    /// the window it finds at that point when it handles the message, so the point must not
+    /// be covered by another window (see [`UiaApi::window_at`]). The point is in physical
+    /// pixels, like every rectangle of this trait.
+    ///
+    /// # Errors
+    ///
+    /// Returns `win32_message_rejected` (blocked) when a message cannot be posted.
+    fn post_wheel(&self, hwnd: usize, x: i32, y: i32, notches: i32) -> Result<()>;
+
+    /// Waits until the user has not touched the keyboard or mouse for `milliseconds` and
+    /// returns the tick of the last input, as [`crate::win32_api::Win32Api::idle`] does.
+    ///
+    /// # Errors
+    ///
+    /// Returns `user_input_active` (blocked) when the user keeps typing or moving the mouse.
+    fn idle(&self, milliseconds: u32) -> Result<u32>;
+
+    /// The tick of the user's last keyboard or mouse input.
+    ///
+    /// # Errors
+    ///
+    /// Returns `user_input_status_unavailable` (blocked) when Windows does not report it.
+    fn last_input(&self) -> Result<u32>;
 }
 
 /// Process ids and creation times of every running `KakaoTalkUI.exe`, found from the owners

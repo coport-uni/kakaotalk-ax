@@ -62,6 +62,17 @@ Friends tab, after Invoke on `친구`:
   `AutomationElement.SetFocus()` on the main window brought it to the front; between two
   tool calls the foreground went back to another window.
 - The room list has no Scroll pattern. It scrolls with the mouse wheel over the list.
+- Posted mouse messages work without moving the cursor (checked in phase 2, 2026-12-21):
+  `WM_MOUSEMOVE`, then `WM_LBUTTONDOWN`/`UP`, then `WM_LBUTTONDBLCLK`/`UP` at the row's
+  client point, posted to the main window, opened the self chat; `WM_MOUSEWHEEL` posted with
+  the list centre scrolled the list 120 px per notch, animated over about 190 ms. The wheel
+  point is in physical pixels and must be posted from a per-monitor DPI-aware thread: from a
+  thread that is not DPI aware the same message did not move the list
+  (`claude_test/diag_qt_wheel`), because Windows scales the point for the DPI-aware window.
+- A room row's name has optional parts between the title and the last message:
+  `<n>명` (group rooms), `새로운 메시지 <n>개` (unread) and `알림 꺼짐` (muted). The self
+  chat's row reads `나와의 채팅, <own profile name>, <last message>, <time>`; the second part
+  matched the self chat window's title on this host.
 - While the main window is minimized, UIA still serves the tree, but every
   `BoundingRectangle` is stale, and hit tests land on whatever window is on top. The window
   must be restored (`WindowPattern.SetWindowVisualState(Normal)`) before rows are located or

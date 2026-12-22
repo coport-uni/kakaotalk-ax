@@ -10,6 +10,7 @@
 use std::ffi::c_void;
 use std::ptr::null_mut;
 use std::sync::Arc;
+use std::time::Duration;
 
 use windows_sys::core::{BSTR, GUID, HRESULT};
 use windows_sys::Win32::Foundation::{SysFreeString, SysStringLen, RECT};
@@ -18,7 +19,8 @@ use windows_sys::Win32::System::Com::{
 };
 
 use crate::error::{KaxError, Result};
-use crate::uia_api::{qt_processes, UiaApi, UiaNode, UiaRect, WindowState};
+use crate::uia_api::{control_type, qt_processes, UiaApi, UiaNode, UiaRect, WindowState};
+use crate::win32_api::Win32Api;
 use crate::win32_live::Win32Live;
 
 /// `CLSID_CUIAutomation`.
@@ -30,6 +32,11 @@ const IID_IUIAUTOMATION_WINDOW_PATTERN: GUID =
     GUID::from_u128(0x0faef453_9208_43ef_bbb2_3b485177864f);
 /// `UIA_WindowPatternId`.
 const UIA_WINDOW_PATTERN_ID: i32 = 10009;
+/// `IID_IUIAutomationValuePattern`.
+const IID_IUIAUTOMATION_VALUE_PATTERN: GUID =
+    GUID::from_u128(0xa94cd8b1_0844_4cd6_9d2d_640537ab39e9);
+/// `UIA_ValuePatternId`.
+const UIA_VALUE_PATTERN_ID: i32 = 10002;
 
 /// `IUnknown::Release`.
 const SLOT_RELEASE: usize = 2;
@@ -61,6 +68,30 @@ const SLOT_NATIVE_WINDOW_HANDLE: usize = 36;
 const SLOT_BOUNDING_RECTANGLE: usize = 43;
 /// `IUIAutomationWindowPattern::get_CurrentWindowVisualState`.
 const SLOT_WINDOW_VISUAL_STATE: usize = 10;
+/// `IUIAutomationWindowPattern::Close`.
+const SLOT_WINDOW_CLOSE: usize = 3;
+/// `IUIAutomationValuePattern::get_CurrentValue`.
+const SLOT_VALUE_CURRENT_VALUE: usize = 4;
+
+/// `WM_MOUSEMOVE`, `WM_LBUTTONDOWN`, `WM_LBUTTONUP`, `WM_LBUTTONDBLCLK`, `WM_MOUSEWHEEL`.
+const WM_MOUSEMOVE: u32 = 0x0200;
+const WM_LBUTTONDOWN: u32 = 0x0201;
+const WM_LBUTTONUP: u32 = 0x0202;
+const WM_LBUTTONDBLCLK: u32 = 0x0203;
+const WM_MOUSEWHEEL: u32 = 0x020A;
+/// `MK_LBUTTON`, the button state of a left press.
+const MK_LBUTTON: usize = 0x0001;
+/// `WHEEL_DELTA`, one wheel notch.
+const WHEEL_DELTA: i32 = 120;
+/// Pause after the posted mouse move, so Qt Quick updates which row is under the pointer
+/// before the press arrives. In the survey a double-click without a preceding move opened
+/// nothing; 120 ms after the move it opened the room.
+const HOVER_SETTLE: Duration = Duration::from_millis(120);
+/// Pause between the first click and the double-click message, well inside the 500 ms
+/// double-click time Windows reported on the survey host.
+const DOUBLE_CLICK_GAP: Duration = Duration::from_millis(60);
+/// Pause between posted wheel notches, so Qt applies each one before the next arrives.
+const WHEEL_NOTCH_GAP: Duration = Duration::from_millis(60);
 
 /// Upper bound on the elements one [`UiaApi::tree`] call reads. The surveyed windows have
 /// well under 200 elements; the bound only stops a runaway walk.
@@ -74,6 +105,7 @@ type GetRectFn = unsafe extern "system" fn(*mut c_void, *mut RECT) -> HRESULT;
 type PatternAsFn =
     unsafe extern "system" fn(*mut c_void, i32, *const GUID, *mut *mut c_void) -> HRESULT;
 type ReleaseFn = unsafe extern "system" fn(*mut c_void) -> u32;
+type NoArgFn = unsafe extern "system" fn(*mut c_void) -> HRESULT;
 
 fn element_gone() -> KaxError {
     KaxError::blocked("uia_element_unavailable")
@@ -250,6 +282,28 @@ impl Session {
         self.walker.ptr_arg(SLOT_NEXT_SIBLING, element.0)
     }
 
+    /// The pattern `id` of `element` as interface `iid`, or `None` when it has none.
+    fn pattern(&self, element: &ComPtr, id: i32, iid: &GUID) -> Result<Option<ComPtr>> {
+        let mut raw = null_mut();
+        let hr = unsafe {
+            element.slot::<PatternAsFn>(SLOT_GET_CURRENT_PATTERN_AS)(element.0, id, iid, &mut raw)
+        };
+        if hr < 0 {
+            return Err(element_gone());
+        }
+        Ok(ComPtr::from_raw(raw))
+    }
+
+    fn window_pattern(&self, hwnd: usize) -> Result<ComPtr> {
+        let element = self.element(hwnd)?;
+        self.pattern(
+            &element,
+            UIA_WINDOW_PATTERN_ID,
+            &IID_IUIAUTOMATION_WINDOW_PATTERN,
+        )?
+        .ok_or_else(element_gone)
+    }
+
     fn node(&self, element: &ComPtr) -> Result<UiaNode> {
         let hwnd = {
             let mut out = null_mut();
@@ -260,13 +314,27 @@ impl Session {
             }
             out as usize
         };
+        let control_type = element.get_i32(SLOT_CONTROL_TYPE)?;
+        let value = if control_type == control_type::EDIT {
+            match self.pattern(
+                element,
+                UIA_VALUE_PATTERN_ID,
+                &IID_IUIAUTOMATION_VALUE_PATTERN,
+            )? {
+                Some(pattern) => Some(pattern.get_bstr(SLOT_VALUE_CURRENT_VALUE)?),
+                None => None,
+            }
+        } else {
+            None
+        };
         Ok(UiaNode {
-            control_type: element.get_i32(SLOT_CONTROL_TYPE)?,
+            control_type,
             class_name: element.get_bstr(SLOT_CLASS_NAME)?,
             name: element.get_bstr(SLOT_NAME)?,
             rect: element.get_rect(SLOT_BOUNDING_RECTANGLE)?,
             enabled: element.get_i32(SLOT_IS_ENABLED)? != 0,
             hwnd,
+            value,
             children: Vec::new(),
         })
     }
@@ -309,6 +377,7 @@ impl UiaApi for UiaLive {
     }
 
     fn top_level(&self, pid: u32) -> Result<Vec<UiaNode>> {
+        let _dpi = self.win32.dpi_aware();
         let session = Session::open()?;
         let root = session
             .automation
@@ -331,6 +400,7 @@ impl UiaApi for UiaLive {
     }
 
     fn tree(&self, hwnd: usize, depth: usize) -> Result<UiaNode> {
+        let _dpi = self.win32.dpi_aware();
         let session = Session::open()?;
         let element = session.element(hwnd)?;
         let mut budget = MAX_TREE_NODES;
@@ -339,20 +409,74 @@ impl UiaApi for UiaLive {
 
     fn window_state(&self, hwnd: usize) -> Result<WindowState> {
         let session = Session::open()?;
-        let element = session.element(hwnd)?;
-        let mut raw = null_mut();
-        let hr = unsafe {
-            element.slot::<PatternAsFn>(SLOT_GET_CURRENT_PATTERN_AS)(
-                element.0,
-                UIA_WINDOW_PATTERN_ID,
-                &IID_IUIAUTOMATION_WINDOW_PATTERN,
-                &mut raw,
-            )
-        };
-        let pattern = match ComPtr::from_raw(raw) {
-            Some(p) if hr >= 0 => p,
-            _ => return Err(element_gone()),
-        };
+        let pattern = session.window_pattern(hwnd)?;
         WindowState::from_uia(pattern.get_i32(SLOT_WINDOW_VISUAL_STATE)?).ok_or_else(element_gone)
     }
+
+    fn close_window(&self, hwnd: usize) -> Result<()> {
+        let session = Session::open()?;
+        let pattern = session.window_pattern(hwnd)?;
+        let hr = unsafe { pattern.slot::<NoArgFn>(SLOT_WINDOW_CLOSE)(pattern.0) };
+        if hr < 0 {
+            return Err(element_gone());
+        }
+        Ok(())
+    }
+
+    fn post_double_click(&self, hwnd: usize, x: i32, y: i32) -> Result<()> {
+        let _dpi = self.win32.dpi_aware();
+        let (cx, cy) = self.win32.point(hwnd, x, y, false)?;
+        let at = packed(cx, cy);
+        self.win32.post(hwnd, WM_MOUSEMOVE, 0, at)?;
+        std::thread::sleep(HOVER_SETTLE);
+        self.win32.post(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, at)?;
+        self.win32.post(hwnd, WM_LBUTTONUP, 0, at)?;
+        std::thread::sleep(DOUBLE_CLICK_GAP);
+        self.win32.post(hwnd, WM_LBUTTONDBLCLK, MK_LBUTTON, at)?;
+        self.win32.post(hwnd, WM_LBUTTONUP, 0, at)
+    }
+
+    fn window_at(&self, x: i32, y: i32) -> usize {
+        let _dpi = self.win32.dpi_aware();
+        let hit = self.win32.window_from_point(x, y);
+        if hit == 0 {
+            0
+        } else {
+            self.win32.get_ancestor_root(hit)
+        }
+    }
+
+    fn post_wheel(&self, hwnd: usize, x: i32, y: i32, notches: i32) -> Result<()> {
+        // The point is in physical pixels. Posted from a thread that is not DPI aware,
+        // Windows scales it up for the per-monitor aware Qt window, and the notch lands
+        // outside the list: in the live diagnostic (claude_test/diag_qt_wheel) the same
+        // message moved the list only when posted from a per-monitor aware thread.
+        let _dpi = self.win32.dpi_aware();
+        let delta = if notches >= 0 {
+            WHEEL_DELTA
+        } else {
+            -WHEEL_DELTA
+        };
+        // WM_MOUSEWHEEL carries the signed delta in the high word of wParam and the point in
+        // screen coordinates in lParam.
+        let wparam = ((delta as u16) as usize) << 16;
+        for _ in 0..notches.unsigned_abs() {
+            self.win32.post(hwnd, WM_MOUSEWHEEL, wparam, packed(x, y))?;
+            std::thread::sleep(WHEEL_NOTCH_GAP);
+        }
+        Ok(())
+    }
+
+    fn idle(&self, milliseconds: u32) -> Result<u32> {
+        Win32Api::idle(&*self.win32, milliseconds)
+    }
+
+    fn last_input(&self) -> Result<u32> {
+        Win32Api::last_input(&*self.win32)
+    }
+}
+
+/// Packs a point into a mouse message `lParam`: x in the low word, y in the high word.
+fn packed(x: i32, y: i32) -> isize {
+    (((y as u16 as u32) << 16) | (x as u16 as u32)) as i32 as isize
 }

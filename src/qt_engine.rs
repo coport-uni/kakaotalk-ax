@@ -1,10 +1,10 @@
 //! Windows backend for the Qt6 KakaoTalk build (`KakaoTalkUI.exe`, 26.x), implementing the
 //! [`KakaoBackend`] tools over UI Automation ([`UiaApi`]).
 //!
-//! The port follows the phases of issue #12. This phase serves `build` and `windows`
-//! (`kax status`, `kax ax-windows`); every other tool answers `blocked` with
-//! `qt_build_unsupported` until it is ported, so that no call falls back to the classic
-//! backend, which cannot see this build. Arguments are validated first, with the limits of
+//! The port follows the phases of issue #12. Served so far: `build`, `windows` (`kax status`,
+//! `kax ax-windows`), `rooms`, `open_room` and `close_room` (`qt_room_ops`). Every other tool
+//! answers `blocked` with `qt_build_unsupported` until it is ported, so that no call falls
+//! back to the classic backend, which cannot see this build. Arguments are validated first, with the limits of
 //! the classic backend (`win32_engine`), so that a bad call fails the same way on both.
 
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ use serde_json::{json, Map, Value};
 use crate::ax_core::{KakaoBackend, SendDriver, SendEngine};
 use crate::error::{KaxError, Result};
 use crate::macos_ax_logic::{MAX_MEMBER_LIMIT, MAX_ROOM_SCROLL_LIMIT};
-use crate::state::{default_send_state_root, default_ui_root};
+use crate::state::{default_send_state_root, default_ui_root, ui_session};
 use crate::uia_api::{
     UiaApi, UiaNode, WindowState, CHAT_WINDOW_CLASS, MAIN_WINDOW_CLASS, SIDE_TAB_CLASS,
 };
@@ -80,13 +80,20 @@ pub struct QtKakao<U: UiaApi> {
     pub state_root: PathBuf,
 }
 
-fn response(status: &str, extra: Map<String, Value>) -> Value {
+/// A response of this backend: `status`, `source`, `databaseCalls` and the `extra` fields.
+pub(crate) fn response(status: &str, extra: Map<String, Value>) -> Value {
     let mut out = Map::new();
     out.insert("status".to_string(), json!(status));
     out.insert("source".to_string(), json!(UIA_SOURCE));
     out.insert("databaseCalls".to_string(), json!(0));
     out.extend(extra);
     Value::Object(out)
+}
+
+fn blocked_value(reason: &str) -> Value {
+    let mut m = Map::new();
+    m.insert("reason".to_string(), json!(reason));
+    response("blocked", m)
 }
 
 fn unsupported_value() -> Value {
@@ -221,6 +228,17 @@ impl<U: UiaApi> QtKakao<U> {
         Ok(())
     }
 
+    /// Runs a tool that works the app's UI: holds the UI session lock shared with the other
+    /// backends and turns a blocked stop into a `blocked` response, as the classic backend's
+    /// `run_desktop` does.
+    fn run_ui(&self, f: impl FnOnce() -> Result<Value>) -> Result<Value> {
+        let _ui = ui_session(&self.ui_root)?;
+        match f() {
+            Err(KaxError::Blocked(reason)) => Ok(blocked_value(&reason)),
+            other => other,
+        }
+    }
+
     fn windows_inner(&self) -> Result<Value> {
         let app = self.app()?;
         let reason = match self.check_ready(&app) {
@@ -284,20 +302,22 @@ impl<U: UiaApi> KakaoBackend for QtKakao<U> {
         }
     }
 
-    fn rooms(
-        &self,
-        query: &str,
-        _scroll: bool,
-        limit: i64,
-        _folder: Option<&str>,
-    ) -> Result<Value> {
+    fn rooms(&self, query: &str, scroll: bool, limit: i64, folder: Option<&str>) -> Result<Value> {
         validate_win_text(validate_query_text(query, true)?)?;
         validate_integer(limit, "limit", 1, MAX_ROOM_SCROLL_LIMIT)?;
-        unsupported()
+        // Not on Windows, as in the classic backend (ax-api §2).
+        if folder.is_some() {
+            return Ok(blocked_value("folder_unsupported"));
+        }
+        if scroll {
+            return Ok(blocked_value("room_list_scroll_unsupported"));
+        }
+        self.run_ui(|| self.rooms_inner(query))
     }
 
     fn folders(&self) -> Result<Value> {
-        unsupported()
+        // Not on Windows, as in the classic backend (ax-api §2).
+        Ok(blocked_value("folder_unsupported"))
     }
 
     fn search_rooms(&self, query: &str) -> Result<Value> {
@@ -305,14 +325,14 @@ impl<U: UiaApi> KakaoBackend for QtKakao<U> {
         unsupported()
     }
 
-    fn open_room(&self, window_title: &str, _require_self: bool) -> Result<Value> {
+    fn open_room(&self, window_title: &str, require_self: bool) -> Result<Value> {
         validate_win_text(validate_title(window_title)?)?;
-        unsupported()
+        self.run_ui(|| self.open_room_inner(window_title, require_self))
     }
 
     fn close_room(&self, window_title: &str) -> Result<Value> {
         validate_win_text(validate_title(window_title)?)?;
-        unsupported()
+        self.run_ui(|| self.close_room_inner(window_title))
     }
 
     fn members(&self, window_title: &str, limit: i64) -> Result<Value> {
