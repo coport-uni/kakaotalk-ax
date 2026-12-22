@@ -213,6 +213,17 @@ fn a_process_without_a_main_window_is_main_window_not_visible() {
 }
 
 #[test]
+fn the_login_window_instead_of_a_main_window_is_not_logged_in() {
+    let mut fake = ready_app();
+    let windows = fake.tops.get_mut(&PID).unwrap();
+    windows.clear();
+    windows.push(top("LoginWindow_QMLTYPE_0", "카카오톡", MAIN_HWND));
+    let out = backend(fake).windows().unwrap();
+    assert_eq!(out["status"], "blocked");
+    assert_eq!(out["reason"], "not_logged_in");
+}
+
+#[test]
 fn two_main_windows_are_app_window_ambiguous() {
     let mut fake = ready_app();
     fake.processes.push((OTHER_PID, CREATED));

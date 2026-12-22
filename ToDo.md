@@ -310,3 +310,15 @@ Operator: do not release; merge every PR into `main`; check by sending a message
 - [x] Claude Desktop restarted by the operator (quit from the tray; closing the window only hides it): log `Connected to kakaotalk-ax (18 tools)`, `kax mcp` started by Desktop
 - [x] ToDo entry and PR (#25)
 
+## 2026-12-22 | Login screen live check of #14 (#27)
+
+Operator: the app is logged out right now; verify what needs the login screen. Read-only calls plus one self-chat send that must be refused; no input to the login window.
+
+- [x] Before the fix, logged out: `windows`, `rooms`, `search_rooms`, `open_room`, `read_messages`, `send_message` all `blocked` with `main_window_not_visible`, not the documented `not_logged_in`
+- [x] `claude_test/diag_qt_login/dump_top.ps1`: the logged-out app shows a top-level `LoginWindow` instead of `MainWindow` (login fields and buttons, a `TalkMsgBox` after a login elsewhere)
+- [x] `LOGIN_WINDOW_CLASS`; `QtUiaBackend::app` returns `not_logged_in` when a process shows the login window and no main window; test `the_login_window_instead_of_a_main_window_is_not_logged_in`; survey §1; `claude_test` README row
+- [x] Gates: `cargo test --locked` 393 passed, 1 ignored; clippy 14 distinct warning lines before and after, none in the changed files; changed files rustfmt-clean
+- [x] Live, logged out, new build: the six calls all `blocked` with `not_logged_in`; the refused send left no journal record (`send_result`: `Unknown AX operation_id`)
+- [x] Live, after the operator logs in again: `windows` and `rooms` ok with the new build — `windows` ok (1 window, readable), `rooms` ok (6 rows)
+- [ ] Commit, push, PR, merge; reinstall `kax` for Claude Code and Claude Desktop
+
