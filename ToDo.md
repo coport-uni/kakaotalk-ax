@@ -282,3 +282,17 @@ Operator: automate opening a room that `open_room` cannot reach (the classic bac
 - [x] Gates: `cargo test --locked` 387 passed, 1 ignored; clippy 22 distinct, none new; changed files rustfmt-clean
 - [x] Live: `search_rooms` with a friend's name and clearing; `open_room` of that friend's room (outside the loaded rows) through the search, search state restored; then the operator's pending message to that room (logged in the entry above) — 6 rows, one exact title; cleared `searchOpen: false`; opened with `roomSearchUsed: true`, `roomSearchRestored: true`; message `observed_in_ax` in 4.5 s
 - [x] Commit, push, PR stacked on #21 — f032287, PR #23
+
+## 2026-12-22 | Live gaps of Qt6 phases 1-5a before merging (#24)
+
+Operator: continue with what earlier phases left unverified; merge the PRs that are verified. Sends only to the self chat; in the friend's room only a local draft was set and removed.
+
+- [x] #13 merged (docs only, clean Testing). Deleting its branch closed #14 instead of retargeting it; the branch was pushed back, #14 reopened and based on `main`, then the branch deleted again. Retarget the next PR before deleting a merged base from now on
+- [x] #21: `require_self` is checked before the composer (6abd46f); live in the friend's room with a local draft: `self_chat_unverified`, draft unchanged and removed
+- [x] #21: `outcome_unknown` live in the self chat (a draft put in right after the send kept confirmation from finishing), then `send_result` `observed_in_ax`
+- [x] #21: mouse input during a send (1 px `mouse_event` jiggle): `user_input_active`, nothing sent
+- [x] #14: `modal_dialog_present` live with a KakaoTalk `MenuWindow` (`컨텍스트 메뉴`) open from `설정`: `rooms` and `send_message` blocked; after closing it `rooms` ok
+- [x] #16: 1:1 room read of 40: 9 of 10 others' rows with the friend as `sender` (`row`), 1 `not_own_layout`; emoticon attachments; `topReached` not reached. Found `scrollRestored: false` with every row back in place (`claude_test/diag_qt_restore`): an edge row created by the scroll, an emoticon row back without its delegate. Restore check now judged by row places (4960b9c); live 40, 10 and self chat 11 all `scrollRestored: true`
+- [x] #23: a search left open is put back by `open_room` (`roomSearchRestored: true`, same query); unit test for `room_search_not_observed`
+- [x] Gates on the top branch: `cargo test --locked` 392 passed, 1 ignored; clippy 22 distinct, none new; changed files rustfmt-clean
+- [ ] Update the PR bodies; ask the operator about what cannot run here (login screen, lock mode, the classic app, a message arriving from someone else, two rooms with one title) and about the active Release workflow before merging #14 onwards

@@ -1,0 +1,14 @@
+# One-off diagnostic for issue #24: why read_messages reported scrollRestored false in a 1:1
+# room. Not part of the kax build.
+[package]
+name = "diag_qt_restore"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+kakaotalk-ax = { path = "../.." }
+serde_json = "1"
+
+# Keep this package out of any workspace lookup from the parent crate.
+[workspace]

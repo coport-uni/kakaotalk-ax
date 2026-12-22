@@ -98,6 +98,8 @@ struct State {
     query: String,
     /// The main window's own `닫기` was invoked.
     main_closed: bool,
+    /// The search field ignores new values, as if the app never took them.
+    search_frozen: bool,
     log: Vec<String>,
 }
 
@@ -400,7 +402,9 @@ impl UiaApi for FakeApp {
         let element = Self::unique(&st, target)?;
         assert_eq!(element.class_name, "TextField");
         st.log.push(format!("search {text:?}"));
-        st.query = text.to_string();
+        if !st.search_frozen {
+            st.query = text.to_string();
+        }
         Ok(())
     }
 
@@ -917,4 +921,16 @@ fn opening_through_the_search_puts_back_a_search_the_user_had_open() {
     let out = qt.open_room(CAROL, false).unwrap();
     assert_eq!(out["roomSearchRestored"], true);
     assert_eq!(app.search(), (true, "Bo".to_string(), false));
+}
+
+#[test]
+fn a_search_field_that_does_not_take_the_query_stops_the_search() {
+    let app = Arc::new(FakeApp::with_rooms(standard_rooms()));
+    app.st.lock().unwrap().search_frozen = true;
+    let out = backend(Arc::clone(&app)).search_rooms("Bob").unwrap();
+    assert_eq!(out["status"], "blocked");
+    assert_eq!(out["reason"], "room_search_not_observed");
+    let (open, _, main_closed) = app.search();
+    assert!(open);
+    assert!(!main_closed);
 }
