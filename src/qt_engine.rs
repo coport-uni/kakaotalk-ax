@@ -2,8 +2,9 @@
 //! [`KakaoBackend`] tools over UI Automation ([`UiaApi`]).
 //!
 //! The port follows the phases of issue #12. Served so far: `build`, `windows` (`kax status`,
-//! `kax ax-windows`), `rooms`, `open_room` and `close_room` (`qt_room_ops`), `read_messages`
-//! (`qt_messages`), `send_message` and `send_result` (`qt_send`). Every other tool answers
+//! `kax ax-windows`), `rooms`, `open_room` and `close_room` (`qt_room_ops`), `search_rooms`
+//! (`qt_room_search`), `read_messages` (`qt_messages`), `send_message` and `send_result`
+//! (`qt_send`). Every other tool answers
 //! `blocked` with `qt_build_unsupported` until it is ported, so that no call falls back to the
 //! classic backend, which cannot see this build. Arguments are validated first, with the
 //! limits of the classic backend (`win32_engine`), so that a bad call fails the same way on
@@ -271,7 +272,7 @@ impl<U: UiaApi> KakaoBackend for QtKakao<U> {
 
     fn search_rooms(&self, query: &str) -> Result<Value> {
         validate_win_text(validate_query_text(query, true)?)?;
-        unsupported()
+        self.run_ui(|| self.search_rooms_inner(query))
     }
 
     fn open_room(&self, window_title: &str, require_self: bool) -> Result<Value> {

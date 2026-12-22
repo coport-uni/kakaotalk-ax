@@ -295,7 +295,6 @@ fn tools_not_ported_yet_are_blocked_without_touching_the_app() {
     let qt = backend(FakeUia::default());
     let calls = [
         qt.load_more(SELF_TITLE, 1).unwrap(),
-        qt.search_rooms("").unwrap(),
         qt.close_search(SELF_TITLE).unwrap(),
     ];
     for out in calls {

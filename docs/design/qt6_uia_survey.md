@@ -50,6 +50,21 @@ Friends tab, after Invoke on `친구`:
 | Friend rows          | ListItem / `ContactFriendDelegate`, `ContactBirthdayFriendDelegate`, `ContactUpdatedFriendSlotDelegate` | `Name` is the friend name (birthday rows add the date) |
 | `통합검색`, `친구 추가` | Button / `BlackIconButton`                     | |
 
+Room search, probed in phase 5 of #12 (#22; only KakaoTalk's search field was typed into, names
+printed as shapes):
+
+- Invoke on `통합검색 Ctrl+F` in the chat list header shows, without opening a window, an Edit
+  `TextField` named `채팅방, 참여자 검색` as a direct child of the `StackView` pane, with a
+  Button `ExtraButton` `통합검색` and a Button `GrayIconButton` `닫기` beside it. The main
+  window's own `닫기` is a `ControlButton`.
+- `ValuePattern.SetValue` on the field filters `ChatRoomList` in place; the rows read 1.5 s
+  later were the results. A query for a friend's name showed 7 rows: the 1:1 room titled
+  exactly that name and six group rooms whose titles do not start with it (by the field's
+  name, rooms that have that member). A query for `나와의 채팅` showed no row; the self
+  chat's room is titled with the user's name.
+- Setting the field to the empty string shows the whole list again; Invoke on the field's
+  `닫기` hides the field.
+
 ### What does not work without input
 
 - Invoke and `SelectionItem.Select` on a room row do nothing: the row is neither opened nor

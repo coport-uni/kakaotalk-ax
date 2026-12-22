@@ -1,5 +1,6 @@
-//! Tests of the Qt6 backend's room list: splitting row labels, `rooms`, `open_room` and
-//! `close_room`, over a fake app whose room list scrolls and whose rows open chat windows.
+//! Tests of the Qt6 backend's room list: splitting row labels, `rooms`, `search_rooms`,
+//! `open_room` and `close_room`, over a fake app whose room list scrolls, filters by its
+//! search field and whose rows open chat windows.
 
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -10,13 +11,14 @@ use kakaotalk_ax::qt_rooms::parse_room_label;
 use kakaotalk_ax::uia_api::{
     control_type, UiaApi, UiaNode, UiaRect, WindowState, SELF_PROFILE_LABEL,
 };
-use serde_json::Value;
+use serde_json::{json, Value};
 
 const PID: u32 = 4100;
 const CREATED: u64 = 133_000_000_000_000_000;
 const MAIN_HWND: usize = 0x1000;
 const SELF_HWND: usize = 0x2000;
 const ROOM_HWND: usize = 0x3000;
+const CAROL_HWND: usize = 0x4000;
 const OTHER_APP_HWND: usize = 0x9000;
 /// Geometry of the surveyed main window (physical pixels).
 const LIST_RECT: UiaRect = UiaRect {
@@ -33,6 +35,7 @@ const NOTCH_PX: i32 = 120;
 const OWN_NAME: &str = "Own Name";
 const ALICE: &str = "Alice";
 const TEAM: &str = "Team";
+const CAROL: &str = "Carol";
 
 fn rect_at(top: i32) -> UiaRect {
     UiaRect {
@@ -89,6 +92,14 @@ struct State {
     obscured: bool,
     /// The list is at its end: wheel notches do not move it.
     stuck: bool,
+    /// Rooms whose rows Qt has not loaded: only the search finds them.
+    hidden: Vec<Room>,
+    search_open: bool,
+    query: String,
+    /// The main window's own `닫기` was invoked.
+    main_closed: bool,
+    /// The search field ignores new values, as if the app never took them.
+    search_frozen: bool,
     log: Vec<String>,
 }
 
@@ -108,8 +119,56 @@ impl FakeApp {
         self.st.lock().unwrap().log.clone()
     }
 
-    fn row_rect(st: &State, room: &Room) -> UiaRect {
-        rect_at(room.top + st.offset)
+    fn with_hidden(self, hidden: Vec<Room>) -> Self {
+        self.st.lock().unwrap().hidden = hidden;
+        self
+    }
+
+    fn search(&self) -> (bool, String, bool) {
+        let st = self.st.lock().unwrap();
+        (st.search_open, st.query.clone(), st.main_closed)
+    }
+
+    /// The rows the list shows: every loaded row, scrolled, or with a query the rows whose
+    /// label contains it, loaded or not, from the top of the list.
+    fn shown(st: &State) -> Vec<(String, UiaRect, Option<Chat>)> {
+        if st.query.is_empty() {
+            return st
+                .rooms
+                .iter()
+                .map(|r| (r.label.clone(), rect_at(r.top + st.offset), r.opens.clone()))
+                .collect();
+        }
+        st.rooms
+            .iter()
+            .chain(st.hidden.iter())
+            .filter(|r| r.label.contains(st.query.as_str()))
+            .enumerate()
+            .map(|(i, r)| {
+                let top = LIST_RECT.top + ROW_HEIGHT * i as i32;
+                (r.label.clone(), rect_at(top), r.opens.clone())
+            })
+            .collect()
+    }
+
+    /// The one element of the main tree for which `target` holds, judged without children.
+    fn unique(st: &State, target: &dyn Fn(&UiaNode) -> bool) -> Result<UiaNode> {
+        let tree = Self::main_tree(st);
+        let found: Vec<UiaNode> = tree
+            .find_all(&|n| {
+                target(&UiaNode {
+                    children: vec![],
+                    ..n.clone()
+                })
+            })
+            .into_iter()
+            .cloned()
+            .collect();
+        match found.len() {
+            1 => Ok(found[0].clone()),
+            0 => Err(KaxError::blocked("uia_element_unavailable")),
+            _ => Err(KaxError::blocked("uia_element_not_unique")),
+        }
     }
 
     fn main_tree(st: &State) -> UiaNode {
@@ -127,15 +186,14 @@ impl FakeApp {
             UiaRect::default(),
             tabs,
         );
-        let rows = st
-            .rooms
-            .iter()
-            .map(|r| {
+        let rows = Self::shown(st)
+            .into_iter()
+            .map(|(label, rect, _)| {
                 node(
                     control_type::LIST_ITEM,
                     "ChatRoomItemDelegate_QMLTYPE_303",
-                    &r.label,
-                    Self::row_rect(st, r),
+                    &label,
+                    rect,
                     vec![],
                 )
             })
@@ -147,19 +205,60 @@ impl FakeApp {
             LIST_RECT,
             rows,
         );
+        let header = node(
+            control_type::TAB,
+            "QQuickRowLayout",
+            "채팅 목록",
+            UiaRect::default(),
+            vec![node(
+                control_type::BUTTON,
+                "BlackIconButton",
+                "통합검색 Ctrl+F",
+                UiaRect::default(),
+                vec![],
+            )],
+        );
+        let mut stack_children = vec![side, header];
+        if st.search_open {
+            let mut field = node(
+                control_type::EDIT,
+                "TextField",
+                "채팅방, 참여자 검색",
+                UiaRect::default(),
+                vec![],
+            );
+            field.value = Some(st.query.clone());
+            stack_children.push(field);
+            stack_children.push(node(
+                control_type::BUTTON,
+                "GrayIconButton",
+                "닫기",
+                UiaRect::default(),
+                vec![],
+            ));
+        }
+        stack_children.push(list);
         let stack = node(
             control_type::PANE,
             "StackView_QMLTYPE_338",
             "",
             UiaRect::default(),
-            vec![side, list],
+            stack_children,
+        );
+        // The window's own close button shares its name with the search's.
+        let window_close = node(
+            control_type::BUTTON,
+            "ControlButton",
+            "닫기",
+            UiaRect::default(),
+            vec![],
         );
         let mut main = node(
             control_type::WINDOW,
             "MainWindow_QMLTYPE_171",
             "카카오톡",
             UiaRect::default(),
-            vec![stack],
+            vec![stack, window_close],
         );
         main.hwnd = MAIN_HWND;
         main
@@ -263,11 +362,10 @@ impl UiaApi for FakeApp {
     fn post_double_click(&self, hwnd: usize, x: i32, y: i32) -> Result<()> {
         let mut st = self.st.lock().unwrap();
         st.log.push(format!("double-click {hwnd:#x} {x},{y}"));
-        let hit = st.rooms.iter().find(|r| {
-            let rect = Self::row_rect(&st, r);
+        let hit = Self::shown(&st).into_iter().find(|(_, rect, _)| {
             x >= rect.left && x < rect.right && y >= rect.top && y < rect.bottom
         });
-        if let Some(chat) = hit.and_then(|r| r.opens.clone()) {
+        if let Some(chat) = hit.and_then(|(_, _, opens)| opens) {
             st.chats.push(chat);
         }
         Ok(())
@@ -284,8 +382,45 @@ impl UiaApi for FakeApp {
     fn post_wheel(&self, hwnd: usize, _x: i32, _y: i32, notches: i32) -> Result<()> {
         let mut st = self.st.lock().unwrap();
         st.log.push(format!("wheel {hwnd:#x} {notches}"));
-        if !st.obscured && !st.stuck {
+        if !st.obscured && !st.stuck && st.query.is_empty() {
             st.offset += notches * NOTCH_PX;
+        }
+        Ok(())
+    }
+
+    fn pause(&self, _seconds: f64) {}
+
+    fn set_value(
+        &self,
+        hwnd: usize,
+        _depth: usize,
+        target: &dyn Fn(&UiaNode) -> bool,
+        text: &str,
+    ) -> Result<()> {
+        assert_eq!(hwnd, MAIN_HWND);
+        let mut st = self.st.lock().unwrap();
+        let element = Self::unique(&st, target)?;
+        assert_eq!(element.class_name, "TextField");
+        st.log.push(format!("search {text:?}"));
+        if !st.search_frozen {
+            st.query = text.to_string();
+        }
+        Ok(())
+    }
+
+    fn invoke(&self, hwnd: usize, _depth: usize, target: &dyn Fn(&UiaNode) -> bool) -> Result<()> {
+        assert_eq!(hwnd, MAIN_HWND);
+        let mut st = self.st.lock().unwrap();
+        let element = Self::unique(&st, target)?;
+        st.log.push(format!("invoke {}", element.name));
+        match element.class_name.as_str() {
+            "BlackIconButton" => st.search_open = true,
+            "GrayIconButton" => {
+                st.search_open = false;
+                st.query.clear();
+            }
+            "ControlButton" => st.main_closed = true,
+            other => panic!("unexpected invoke of {other}"),
         }
         Ok(())
     }
@@ -320,6 +455,20 @@ fn alice_chat() -> Chat {
         is_self: false,
         draft: String::new(),
     }
+}
+
+fn carol_chat() -> Chat {
+    Chat {
+        title: CAROL.to_string(),
+        hwnd: CAROL_HWND,
+        is_self: false,
+        draft: String::new(),
+    }
+}
+
+/// A room whose row is not loaded, so only the search finds it.
+fn hidden(label: &str, opens: Option<Chat>) -> Room {
+    room(label, 0, opens)
 }
 
 fn room(label: &str, top: i32, opens: Option<Chat>) -> Room {
@@ -528,7 +677,9 @@ fn a_room_missing_from_the_list_is_not_clicked() {
         .open_room("Nobody", false)
         .unwrap();
     assert_eq!(out["reason"], "room_not_in_exposed_list");
-    assert!(app.log().is_empty());
+    assert!(!app.log().iter().any(|l| l.starts_with("double-click")));
+    // The search found nothing and was put back as it was.
+    assert_eq!(app.search(), (false, String::new(), false));
 }
 
 #[test]
@@ -653,4 +804,133 @@ fn a_team_chat_row_drops_its_mark_from_the_title() {
     assert!(!row.has_title("팀채팅"));
     assert_eq!(row.to_public_json(0)["teamChat"], true);
     assert!(!parse_room_label("팀채팅", rect_at(0)).team_chat);
+}
+
+#[test]
+fn search_rooms_shows_the_field_and_lists_the_matching_rows() {
+    let app = Arc::new(
+        FakeApp::with_rooms(standard_rooms()).with_hidden(vec![hidden(
+            &format!("{CAROL}, yo, 오후 2:00"),
+            Some(carol_chat()),
+        )]),
+    );
+    let out = backend(Arc::clone(&app)).search_rooms("o").unwrap();
+    assert_eq!(out["status"], "ok");
+    assert_eq!(out["searchOpen"], true);
+    assert_eq!(out["searchQuery"], "o");
+    let names: Vec<Value> = items(&out).iter().map(|i| i["name"].clone()).collect();
+    // The search matches titles and messages, so the self row and Alice's match too.
+    assert_eq!(
+        names,
+        vec![
+            json!("나와의 채팅"),
+            json!(ALICE),
+            json!("Bob"),
+            json!(CAROL)
+        ]
+    );
+    assert_eq!(app.log(), ["invoke 통합검색 Ctrl+F", "search \"o\""]);
+}
+
+#[test]
+fn search_rooms_with_an_empty_query_clears_and_hides_the_field() {
+    let app = Arc::new(FakeApp::with_rooms(standard_rooms()));
+    let qt = backend(Arc::clone(&app));
+    qt.search_rooms("Bob").unwrap();
+    let out = qt.search_rooms("").unwrap();
+    assert_eq!(out["searchOpen"], false);
+    assert_eq!(out["searchQuery"], "");
+    assert_eq!(items(&out).len(), 3);
+    assert_eq!(app.search(), (false, String::new(), false));
+    // Clearing a search that is not shown touches nothing.
+    let before = app.log().len();
+    qt.search_rooms("").unwrap();
+    assert_eq!(app.log().len(), before);
+}
+
+#[test]
+fn rooms_reports_an_open_search() {
+    let app = Arc::new(FakeApp::with_rooms(standard_rooms()));
+    let qt = backend(Arc::clone(&app));
+    qt.search_rooms("Bob").unwrap();
+    let out = qt.rooms("", false, 300, None).unwrap();
+    assert_eq!(out["searchOpen"], true);
+    assert_eq!(out["searchQuery"], "Bob");
+    assert_eq!(items(&out).len(), 1);
+}
+
+#[test]
+fn a_room_whose_row_is_not_loaded_is_opened_through_the_search() {
+    let app = Arc::new(
+        FakeApp::with_rooms(standard_rooms()).with_hidden(vec![hidden(
+            &format!("{CAROL}, yo, 26. 12. 1."),
+            Some(carol_chat()),
+        )]),
+    );
+    let out = backend(Arc::clone(&app)).open_room(CAROL, false).unwrap();
+    assert_eq!(out["status"], "ok");
+    assert_eq!(out["windowTitle"], CAROL);
+    assert_eq!(out["roomSearchUsed"], true);
+    assert_eq!(out["roomSearchRestored"], true);
+    assert_eq!(app.search(), (false, String::new(), false));
+    let (x, y) = rect_at(LIST_RECT.top).center();
+    assert_eq!(
+        app.log(),
+        [
+            "invoke 통합검색 Ctrl+F".to_string(),
+            format!("search {CAROL:?}"),
+            format!("double-click {MAIN_HWND:#x} {x},{y}"),
+            "search \"\"".to_string(),
+            "invoke 닫기".to_string(),
+        ]
+    );
+}
+
+#[test]
+fn the_search_skips_a_group_room_named_after_its_members() {
+    let group = format!("{CAROL}, Dave, 3명, hi, 오후 1:00");
+    let app = Arc::new(FakeApp::with_rooms(standard_rooms()).with_hidden(vec![
+        hidden(&group, None),
+        hidden(&format!("{CAROL}, yo, 오후 2:00"), Some(carol_chat())),
+    ]));
+    let out = backend(Arc::clone(&app)).open_room(CAROL, false).unwrap();
+    assert_eq!(out["windowTitle"], CAROL);
+
+    let only_group =
+        Arc::new(FakeApp::with_rooms(standard_rooms()).with_hidden(vec![hidden(&group, None)]));
+    let out = backend(Arc::clone(&only_group))
+        .open_room(CAROL, false)
+        .unwrap();
+    assert_eq!(out["reason"], "room_not_in_exposed_list");
+    assert!(!only_group
+        .log()
+        .iter()
+        .any(|l| l.starts_with("double-click")));
+}
+
+#[test]
+fn opening_through_the_search_puts_back_a_search_the_user_had_open() {
+    let app = Arc::new(
+        FakeApp::with_rooms(standard_rooms()).with_hidden(vec![hidden(
+            &format!("{CAROL}, yo, 오후 2:00"),
+            Some(carol_chat()),
+        )]),
+    );
+    let qt = backend(Arc::clone(&app));
+    qt.search_rooms("Bo").unwrap();
+    let out = qt.open_room(CAROL, false).unwrap();
+    assert_eq!(out["roomSearchRestored"], true);
+    assert_eq!(app.search(), (true, "Bo".to_string(), false));
+}
+
+#[test]
+fn a_search_field_that_does_not_take_the_query_stops_the_search() {
+    let app = Arc::new(FakeApp::with_rooms(standard_rooms()));
+    app.st.lock().unwrap().search_frozen = true;
+    let out = backend(Arc::clone(&app)).search_rooms("Bob").unwrap();
+    assert_eq!(out["status"], "blocked");
+    assert_eq!(out["reason"], "room_search_not_observed");
+    let (open, _, main_closed) = app.search();
+    assert!(open);
+    assert!(!main_closed);
 }
