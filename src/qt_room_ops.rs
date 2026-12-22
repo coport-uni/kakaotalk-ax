@@ -35,7 +35,7 @@ const PROFILE_BUTTON_DEPTH: usize = 1;
 /// group, composer (survey §3).
 const COMPOSER_DEPTH: usize = 3;
 /// Quiet time required before posting input, as in the classic backend's `open_room`.
-const INPUT_IDLE_MS: u32 = 400;
+pub(crate) const INPUT_IDLE_MS: u32 = 400;
 /// Upper bound on wheel notches used to bring one row into view. A row is 140 px high and a
 /// notch moves the list 120 px (measured on the survey host), so the rows Qt keeps cached
 /// around the viewport are reached well within this.
@@ -43,7 +43,7 @@ const MAX_SCROLL_NOTCHES: i32 = 40;
 /// Pause after a wheel notch before the rows are read again. Qt animates each notch: in
 /// the live diagnostic the row moved for 190 ms after the notch was posted, so this waits
 /// well past the end of the animation.
-const SCROLL_SETTLE_SECS: f64 = 0.35;
+pub(crate) const SCROLL_SETTLE_SECS: f64 = 0.35;
 /// How long to wait for the chat window after the double-click, as in the classic backend.
 const OPEN_WAIT_SECS: f64 = 1.5;
 /// How long to wait for a closed chat window to disappear (classic backend: 0.7 s; UIA
@@ -53,7 +53,7 @@ const CLOSE_WAIT_SECS: f64 = 1.5;
 const POLL_SECS: f64 = 0.025;
 
 /// Fails with `user_input_active` once the user has typed or moved the mouse after `stamp`.
-fn check_no_input<U: UiaApi>(api: &U, stamp: u32) -> Result<()> {
+pub(crate) fn check_no_input<U: UiaApi>(api: &U, stamp: u32) -> Result<()> {
     if api.last_input()? != stamp {
         return Err(KaxError::blocked("user_input_active"));
     }
@@ -176,7 +176,7 @@ impl<U: UiaApi> QtKakao<U> {
             }
             self.api.post_wheel(app.main.hwnd, x, y, notch)?;
             posted = Some((notch, row.rect));
-            std::thread::sleep(std::time::Duration::from_secs_f64(SCROLL_SETTLE_SECS));
+            self.api.pause(SCROLL_SETTLE_SECS);
         }
     }
 

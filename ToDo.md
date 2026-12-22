@@ -179,7 +179,7 @@ before its commit.
 - [x] Phase 0: PR with the survey document and its `docs/README.md` row — PR #13 (open)
 - [x] Phase 1: UIA foundation: a `UiaApi` trait over the element tree with a COM implementation and a fake for tests; pick the Qt backend at run time when `KakaoTalkUI.exe` runs, keep the classic backend. Live rows: `--version`, `--help`, `build`; `status`, `ax-windows` — PR #14 (open)
 - [x] Phase 2: `rooms`, `folders`, `open_room`, `close_room`; self-chat detection. Live rows: `rooms` with the main window minimized (`main_window_not_visible`, as before; no automatic restore), `rooms` after restore, `rooms` `isSelf` (Finding 2: group rows must be `false`), `open_room` `require_self=true`, `close_room`, `user_input_active` guard — PR #15 (open)
-- [ ] Phase 3: `read_messages` from `CommonChatItemDelegate` rows, snapshots, scrolling. Live rows: paging with one `snapshotId`, made-up `snapshot_id`, `ax-read` CLI
+- [x] Phase 3: `read_messages` from `CommonChatItemDelegate` rows, snapshots, scrolling. Live rows: paging with one `snapshotId`, made-up `snapshot_id`, `ax-read` CLI — PR #16 (open)
 - [ ] Phase 4: `send_message` / `send_result` through `SendEngine` (composer ValuePattern, `전송`). Live rows: `send_message` `require_self=true`, `send_result`, same `operation_id`, same id with other text; Finding 3 behaviour unchanged (shared code, out of scope)
 - [ ] Phase 5: `search_rooms`, `load_more`, `search_messages`, `close_search`, `read_many`, `members`. Live rows: `search_rooms` and clearing, `load_more` (also more than one page, not covered before), `search_messages` / `close_search`, `read_many`
 - [ ] Phase 6: `read_attachment`. Live rows: date row (`attachment_row_required`), image row, `ocr=true` (not covered before), off-screen row with scroll restore as in the #4 record; Finding 4 (calls 3 s apart and back to back)
@@ -216,3 +216,28 @@ Operator: continue with phase 2. Gate rows of `docs/verification/2026_12_17_wind
 - [x] Commit, push, PR stacked on #14; correct the `lib.rs` rustfmt line in PR #14 — c178557, PR #15; PR #14 body corrected
 
 Progress (2026-12-21): the first scroll test failed: `open_room` posted wheel notches that did not move the list, then the list moved later, far past the row (stopped with `room_not_in_exposed_list`, list displaced; put back by hand). `claude_test/diag_qt_wheel` showed the cause: posted from a thread that is not DPI aware, the wheel point is rescaled and misses the list. Fixed by posting from a per-monitor DPI-aware thread; also added `room_list_obscured` (another window at the wheel point) and `room_list_scroll_not_observed` (a notch that did not move the row), and a 0.35 s settle for the 190 ms scroll animation. Retest passed. An earlier guess that the Windows Start menu covered the list was wrong.
+
+## 2026-12-21 | Phase 3 of #12: `read_messages` on the Qt6 build
+
+Operator: continue with phase 3. Gate rows of `docs/verification/2026_12_17_windows_live_test.md`: `read_messages` paging with one `snapshotId` (`sender`, `dateText`, `timeText` present), a made-up `snapshot_id` (`ValueError`), `ax-read` CLI.
+
+- [x] Probe (`claude_test/diag_qt_history`, self chat, text masked): message rows are `CommonChatItemDelegate` children of the chat window, named `<body>, <time>` or `사진, 묶어보내기 <n>장, <time>`; some rows have no delegate node and show only their balloon or image group; each wheel notch moves the rows 120 px; a row scrolled out of view can keep a stale rectangle
+- [x] `src/qt_messages.rs`: rows inside the message viewport, merged across wheel steps by their measured shift; text from the body `TextArea` value, images as `attachment` rows; `isSelf` from the balloon side
+- [x] `read_messages`: scroll to the newest row, collect `offset + limit` rows upwards, restore the scroll; `snapshotId` from the newest viewport rows; classic paging fields and `snapshot_changed`
+- [x] Tests with a fake chat window (`tests/qt_messages.rs`, 21 tests); `ax-api.md`; survey §3 note; `claude_test` README row
+- [x] Gates: `cargo test --locked` 363 passed, 1 ignored; clippy 22 distinct, none new; new files rustfmt-clean; `lib.rs` and `win32_rows.rs` keep only their earlier hunks
+- [x] Live, self chat only: pages of 5 at offsets 0, 5, 10 with one `snapshotId`, equal to one read of 11; made-up `snapshot_id` `failed` / `ValueError`, well-formed made-up id `snapshot_changed`; `ax-read --limit 3` 3 items; scroll restored after every call; a read of 60 reached the date separator, `dateText` on every newer row, times in order on both sides
+- [x] Commit, push, PR stacked on #15; tick Phase 3 above and on #12 — e329059, PR #16
+
+Progress (2026-12-21): the first live gate failed: page 2 returned `snapshot_changed` and page 1 did not restore the scroll. A row has its delegate node in some sightings and not in others, so its time, label and rectangle changed between frames; rows are now matched by their content group and merged across sightings. The second run placed a photo row among older text rows: three photos of one size paired with each other at wrong shifts; the shift a notch should make now wins when a row shows it. No date row was found at first: the separator is a `Control` group inside a row named with a word before the date, and was read as `unclassified`. Single photos (`ChatLogContentPhoto`) were added. The date search was cut from 15 to 3 steps after it cost about 8 s per call without reaching the separator.
+
+## 2026-12-21 | Phase 3 of #12, follow-up: `read_messages` in other rooms
+
+Operator: reading other rooms is fine (sending stays in the self chat). Covers the PR #16 limits "others' balloons only unit-tested" and "sender names not read".
+
+- [x] Pick a group room with no unread messages (no read state changes); probe its message rows with `claude_test/diag_qt_history` (shapes only): a team chat; bodies are bare `TalkObjectText` Edits, others' rows are named `<sender>, <body>, <time>`
+- [x] Read sender names from the row name (`senderSource: "row"`); `isSelf` from the left and right gaps instead of the centre line; bodies from any Edit; team chat rows (`팀채팅, <title>, ...`) give the bare title (`teamChat`)
+- [x] Tests (`qt_messages` 22, `qt_rooms` 24), `ax-api.md`, survey §3; gates: `cargo test --locked` 365 passed, 1 ignored; clippy 22 distinct, none new; changed files rustfmt-clean
+- [x] Live: `read_messages` in that room: 12 of 26 rows, 0 unclassified, others `isSelf: false` with a sender, own `isSelf: true`, times in order, scroll restored; self chat gate rerun unchanged (same `snapshotId`); push to PR #16, update #17
+
+Progress (2026-12-21): the first `open_room` of the team chat stopped with `target_room_title_mismatch` (window closed again; the room had no unread messages): its row label starts with `팀채팅`, which the title split kept. The first read of the room had 20 of 23 rows `unclassified`: its bodies are `TalkObjectText` Edits without a balloon, which the parser did not take as bodies.

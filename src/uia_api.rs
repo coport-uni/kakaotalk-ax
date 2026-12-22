@@ -96,6 +96,11 @@ impl UiaRect {
     pub fn height(&self) -> i32 {
         (self.bottom - self.top).max(0)
     }
+
+    /// Returns whether this rectangle and `other` share at least one pixel row.
+    pub fn overlaps_rows(&self, other: &UiaRect) -> bool {
+        self.top < other.bottom && other.top < self.bottom
+    }
 }
 
 /// The visual state of a top-level window, from UIA's `WindowVisualState`.
@@ -244,6 +249,12 @@ pub trait UiaApi: Send + Sync {
     ///
     /// Returns `user_input_status_unavailable` (blocked) when Windows does not report it.
     fn last_input(&self) -> Result<u32>;
+
+    /// Waits `seconds` for the app to finish what a posted message started, such as a
+    /// scroll animation. Test fakes skip the wait.
+    fn pause(&self, seconds: f64) {
+        std::thread::sleep(std::time::Duration::from_secs_f64(seconds));
+    }
 }
 
 /// Process ids and creation times of every running `KakaoTalkUI.exe`, found from the owners

@@ -352,7 +352,7 @@ impl<U: UiaApi> KakaoBackend for QtKakao<U> {
         validate_integer(limit, "limit", 1, MAX_READ_LIMIT)?;
         validate_integer(offset, "offset", 0, MAX_READ_OFFSET)?;
         validate_snapshot_id_win32(snapshot_id, offset > 0)?;
-        unsupported()
+        self.run_ui(|| self.read_messages_inner(window_title, limit, offset, snapshot_id))
     }
 
     fn read_attachment(

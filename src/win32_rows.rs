@@ -36,6 +36,12 @@ fn date_regex() -> &'static Regex {
     })
 }
 
+/// Returns whether `line` is a date separator such as `2026년 12월 21일 일요일`, in the forms
+/// the Windows clipboard transcript uses.
+pub fn is_date_line(line: &str) -> bool {
+    date_regex().is_match(line)
+}
+
 fn system_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| {
@@ -49,7 +55,8 @@ fn photo_count_regex() -> &'static Regex {
     RE.get_or_init(|| Regex::new(r"^사진 \d+장$").unwrap())
 }
 
-fn attachment_type(body: &str) -> Option<&'static str> {
+/// The attachment type that a transcript marker such as `사진` or `파일: <name>` stands for.
+pub fn attachment_type(body: &str) -> Option<&'static str> {
     match body {
         "사진" | "Photo" | "Image" => Some("image"),
         "동영상" | "Video" => Some("video"),

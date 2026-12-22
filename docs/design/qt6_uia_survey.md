@@ -97,7 +97,10 @@ room title; for the self chat that is the user's own profile name, not `나와�
 | Message row                   | Text / `CommonChatItemDelegate`                  | Invoke, Text      | Direct child of the window. `Name` = comma-joined summary: sender for others, body, time (`오전/오후 h:mm`) |
 | Balloon                       | Group / `ChatLogContentBalloonFactory`           | Invoke, Value     | Child of a row |
 | Body text                     | Edit / `TextArea`                                | Value, Text       | Read-only; `Value` equals `TextPattern.DocumentRange.GetText(-1)` |
-| Image                         | Group / `ChatLogContentImages`                   | Invoke, Value     | |
+| Images (sent together)        | Group / `ChatLogContentImages`                   | Invoke, Value     | Row `Name` `사진, 묶어보내기 <n>장, <time>` |
+| Single photo                  | Group / `ChatLogContentPhoto`                    | Invoke, Value     | Row `Name` `사진, <time>` |
+| Date separator                | Group / `Control` with a `BaseText` child         |                   | The text is the date, e.g. `2026년 12월 21일 월요일`; the row's `Name` puts a word before it |
+| Scroll-down button            | Button / `ScrollDownButton`                      | Invoke            | Shown while the list is scrolled up |
 | Time label                    | Text / `BaseText` `오전/오후 h:mm`                | Text              | |
 | Bot label                     | Text / `BaseText` `Kakao Tools`                  | Text              | Under balloons from a bot |
 | Footer                        | Pane / `ChatViewFooterNormal`                    |                   | |
@@ -109,6 +112,31 @@ room title; for the self chat that is the user's own profile name, not `나와�
 The message list is virtualized like the room list: only the rows near the viewport exist, and
 some cached balloons appear without their row delegate. No element in the window has the
 Scroll pattern.
+
+Phase 3 of #12 (`claude_test/diag_qt_history`, self chat, text masked) added:
+
+- The raw view lists the rows newest first. A row's `Name` for the user's own message is
+  `<body>, <time>`; the time label appears only on the last row of a group, but the name
+  carries the time on every row.
+- Whether a row has its delegate node changes between sightings of the same row: one frame
+  shows the delegate, the next only its balloon or image group as a direct child of the
+  window, with the time label beside it when the row has one. The content group keeps its
+  rectangle either way, so rows are matched by it and not by the delegate.
+- A posted wheel notch moves the rows 120 px, as in the room list.
+- A row far out of view can keep a rectangle that no longer follows the scroll (seen several
+  thousand pixels below the window), so only rows inside the message viewport, between the
+  room profile button and the footer, are read.
+- Reading the tree of the chat window to depth 3 and settling after a wheel step took about
+  0.85 s per step on this host.
+- In a team chat (group room, read with the operator's leave), the bodies are not in balloons:
+  each row holds a read-only Edit `TalkObjectText` with the body as its value, next to its
+  time label. Others' rows are named `<sender>, <body>, <time>`, and the first row of a
+  sender's group also has the sender as a `BaseText` child. Others' bodies start 123 px from
+  the window's left edge (room for the profile picture); own bodies end 43 px from its right
+  edge. A loose `TalkObjectText` stands for a row without its delegate, like the loose
+  balloons of the self chat.
+- A team chat's room row is named `팀채팅, <title>, <n>명, ...`; its chat window's title is
+  `<title>` alone.
 
 `WindowPattern.Close()` closes a chat window without input.
 
