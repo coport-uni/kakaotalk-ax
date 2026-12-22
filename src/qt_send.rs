@@ -274,11 +274,14 @@ impl<U: UiaApi> QtSendAdapter<'_, U> {
         if self.qt.api.window_state(chat.hwnd)? == WindowState::Minimized {
             return Err(KaxError::blocked("chat_window_minimized"));
         }
-        if !self.composer_text(chat.hwnd)?.is_empty() {
-            return Err(KaxError::blocked("existing_draft_preserved"));
-        }
+        // The room is checked before its composer: a window that is not the self chat is
+        // refused whatever it holds, and a draft then still stops a send there if this
+        // check were ever wrong.
         if require_self && !self.qt.is_self_window(chat.hwnd)? {
             return Err(KaxError::blocked("self_chat_unverified"));
+        }
+        if !self.composer_text(chat.hwnd)?.is_empty() {
+            return Err(KaxError::blocked("existing_draft_preserved"));
         }
         let read = self.qt.newest_rows(window_title, BASELINE_ROWS)?;
         let sigs: Vec<String> = row_sigs(&read).into_iter().map(|r| r.sig).collect();
