@@ -281,4 +281,4 @@ Operator: automate opening a room that `open_room` cannot reach (the classic bac
 - [x] Tests (`tests/qt_rooms.rs` 30 tests: 6 new, the missing-room test now searches first); `tests/qt_windows.rs` drops `search_rooms` from the not-ported list; `ax-api.md`; survey §2
 - [x] Gates: `cargo test --locked` 387 passed, 1 ignored; clippy 22 distinct, none new; changed files rustfmt-clean
 - [x] Live: `search_rooms` with a friend's name and clearing; `open_room` of that friend's room (outside the loaded rows) through the search, search state restored; then the operator's pending message to that room (logged in the entry above) — 6 rows, one exact title; cleared `searchOpen: false`; opened with `roomSearchUsed: true`, `roomSearchRestored: true`; message `observed_in_ax` in 4.5 s
-- [ ] Commit, push, PR stacked on #21
+- [x] Commit, push, PR stacked on #21 — f032287, PR #23
