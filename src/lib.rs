@@ -10,6 +10,7 @@ pub mod mcp;
 pub mod qt_engine;
 pub mod qt_messages;
 pub mod qt_room_ops;
+pub mod qt_room_search;
 pub mod qt_rooms;
 pub mod qt_send;
 pub mod state;

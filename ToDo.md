@@ -270,4 +270,15 @@ Operator: send a short message to a friend's 1:1 room; then, before that, send `
 - [x] Look up the friend's room (read only): not among the 6 visible rows of the room list
 - [x] `open_room` by exact title: `room_not_in_exposed_list` (the row is outside the rows Qt keeps loaded; `search_rooms` is phase 5); nothing opened or sent, main window minimized again
 - [x] Self chat through `kax mcp` (stdio JSON-RPC): `initialize`, `tools/list` 18 tools, `kakaotalk_ax_open` `isSelf: true`, `kakaotalk_ax_send` `observed_in_ax` with `nativeSendCalls: 1` (9.4 s), `kakaotalk_ax_read` shows it as the newest own row, `kakaotalk_ax_close` ok; main window minimized again
-- [ ] Message to the friend: waits for the operator to open that chat window by hand (or for `search_rooms` in phase 5); it would be the first live send outside the self chat
+- [x] Message to the friend: waits for the operator to open that chat window by hand (or for `search_rooms` in phase 5); it would be the first live send outside the self chat — sent after #22 opened the room through the search: `observed_in_ax`, `nativeSendCalls: 1`, newest row own
+
+## 2026-12-22 | Phase 5a of #12: `search_rooms`, and `open_room` through the room search (#22)
+
+Operator: automate opening a room that `open_room` cannot reach (the classic backend typed the title into the chat list's search box); continue with phase 5. Reads in any room are allowed; sends only on the operator's request.
+
+- [x] Probe (shapes only, nothing sent): `통합검색 Ctrl+F` shows an Edit `TextField` `채팅방, 참여자 검색` with a `GrayIconButton` `닫기` (the main window's own `닫기` is a `ControlButton`); SetValue filters `ChatRoomList` in place; an empty value shows the whole list; `닫기` hides the field; `나와의 채팅` finds no row
+- [x] `src/qt_room_search.rs`: search state, show / set / hide through Value and Invoke, rows settled over up to 2 s; `search_rooms` (empty query clears and hides); `open_room` falls back to the search for `room_not_in_exposed_list` (not for `require_self`), matches only an exact split title, restores the search state (`roomSearchUsed`, `roomSearchRestored`); `rooms` reports `searchOpen` and `searchQuery`
+- [x] Tests (`tests/qt_rooms.rs` 30 tests: 6 new, the missing-room test now searches first); `tests/qt_windows.rs` drops `search_rooms` from the not-ported list; `ax-api.md`; survey §2
+- [x] Gates: `cargo test --locked` 387 passed, 1 ignored; clippy 22 distinct, none new; changed files rustfmt-clean
+- [x] Live: `search_rooms` with a friend's name and clearing; `open_room` of that friend's room (outside the loaded rows) through the search, search state restored; then the operator's pending message to that room (logged in the entry above) — 6 rows, one exact title; cleared `searchOpen: false`; opened with `roomSearchUsed: true`, `roomSearchRestored: true`; message `observed_in_ax` in 4.5 s
+- [ ] Commit, push, PR stacked on #21

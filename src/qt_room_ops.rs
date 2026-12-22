@@ -28,7 +28,7 @@ use crate::win32_engine::is_self_alias;
 
 /// Levels below the main window at which the room rows sit: window, `StackView` pane, room
 /// list, rows (survey §2).
-const ROOM_ROWS_DEPTH: usize = 3;
+pub(crate) const ROOM_ROWS_DEPTH: usize = 3;
 /// Levels below a chat window at which its room profile button sits (a direct child).
 const PROFILE_BUTTON_DEPTH: usize = 1;
 /// Levels below a chat window at which the composer sits: window, footer pane, `ChatInput`
@@ -97,8 +97,10 @@ impl<U: UiaApi> QtKakao<U> {
             .collect();
         let mut m = Map::new();
         m.insert("textExact".to_string(), json!(true));
+        let search = self.search_state(&app)?;
         m.insert("query".to_string(), json!(query));
-        m.insert("searchQuery".to_string(), json!(""));
+        m.insert("searchQuery".to_string(), json!(search.query));
+        m.insert("searchOpen".to_string(), json!(search.open));
         m.insert("scope".to_string(), json!("currently_visible_room_list"));
         m.insert("total".to_string(), json!(items.len()));
         m.insert("totalExposed".to_string(), json!(rows.len()));
@@ -232,7 +234,17 @@ impl<U: UiaApi> QtKakao<U> {
             self.api.window_at(x, y) == app.main.hwnd
                 && self.api.post_wheel(app.main.hwnd, x, y, -scrolled).is_ok()
         };
-        let mut value = outcome?;
+        // A room whose row Qt has not loaded is found through the room search, as the classic
+        // backend always does. The self chat's row is titled `나와의 채팅` in the list but
+        // carries the user's name in the search, so it is not searched for.
+        let mut value = match outcome {
+            Err(KaxError::Blocked(reason))
+                if reason == "room_not_in_exposed_list" && !require_self =>
+            {
+                self.open_by_search(&app, window_title, stamp)?
+            }
+            other => other?,
+        };
         if let Some(obj) = value.as_object_mut() {
             obj.insert("roomListScrolled".to_string(), json!(scrolled != 0));
             obj.insert("roomListScrollRestored".to_string(), json!(restored));
@@ -241,7 +253,7 @@ impl<U: UiaApi> QtKakao<U> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn open_row(
+    pub(crate) fn open_row(
         &self,
         app: &QtApp,
         wanted: &dyn Fn(&QtRoomRow) -> bool,
