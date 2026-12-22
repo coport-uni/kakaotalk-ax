@@ -662,6 +662,32 @@ impl<U: UiaApi> QtKakao<U> {
         offset: i64,
         snapshot_id: &str,
     ) -> Result<Value> {
+        self.read_rows(
+            window_title,
+            limit,
+            offset,
+            snapshot_id,
+            MAX_DATE_SEARCH_STEPS,
+        )
+    }
+
+    /// The newest `limit` rows of the chat window `window_title`, in the `read_messages`
+    /// shape, without searching above them for a date separator: send confirmation needs
+    /// only the rows, and the date search costs a few seconds.
+    pub(crate) fn newest_rows(&self, window_title: &str, limit: i64) -> Result<Value> {
+        self.read_rows(window_title, limit, 0, "", 0)
+    }
+
+    /// `read_messages` with at most `max_date_steps` wheel steps spent above the page to find
+    /// its date separator.
+    fn read_rows(
+        &self,
+        window_title: &str,
+        limit: i64,
+        offset: i64,
+        snapshot_id: &str,
+        max_date_steps: i32,
+    ) -> Result<Value> {
         let started = Instant::now();
         let app = self.app()?;
         self.check_ready(&app)?;
@@ -723,7 +749,7 @@ impl<U: UiaApi> QtKakao<U> {
             } else if date_known(&transcript.rows(), page_rows) {
                 break;
             } else {
-                if date_steps == MAX_DATE_SEARCH_STEPS {
+                if date_steps == max_date_steps {
                     break;
                 }
                 date_steps += 1;

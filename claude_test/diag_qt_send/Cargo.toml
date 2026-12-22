@@ -1,0 +1,14 @@
+# One-off diagnostic for issue #20 (phase 4 of #12): setting the Qt6 composer through its Value
+# pattern and pressing `전송` through its Invoke pattern, in the self chat only. Not part of the
+# kax build.
+[package]
+name = "diag_qt_send"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[dependencies]
+kakaotalk-ax = { path = "../.." }
+
+# Keep this package out of any workspace lookup from the parent crate.
+[workspace]

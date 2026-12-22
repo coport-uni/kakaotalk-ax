@@ -255,6 +255,43 @@ pub trait UiaApi: Send + Sync {
     fn pause(&self, seconds: f64) {
         std::thread::sleep(std::time::Duration::from_secs_f64(seconds));
     }
+
+    /// Sets the text of the one element of window `hwnd`, searched `depth` levels down, for
+    /// which `target` holds, through its Value pattern. The app sees a programmatic change,
+    /// as from a screen reader: no key is typed and the foreground window does not change.
+    /// `target` sees each element without its children.
+    ///
+    /// The default answers `uia_element_unavailable`, for fakes that never act.
+    ///
+    /// # Errors
+    ///
+    /// Returns, all blocked: `uia_element_unavailable` when no element matches or the window
+    /// is gone, `uia_element_not_unique` when several match, `uia_pattern_unavailable` when
+    /// the element has no Value pattern, `uia_action_rejected` when the app refuses the value.
+    fn set_value(
+        &self,
+        hwnd: usize,
+        depth: usize,
+        target: &dyn Fn(&UiaNode) -> bool,
+        text: &str,
+    ) -> Result<()> {
+        let _ = (hwnd, depth, target, text);
+        Err(crate::error::KaxError::blocked("uia_element_unavailable"))
+    }
+
+    /// Invokes the one element of window `hwnd`, searched `depth` levels down, for which
+    /// `target` holds, through its Invoke pattern, as a click on a button would, without
+    /// input. `target` sees each element without its children.
+    ///
+    /// The default answers `uia_element_unavailable`, for fakes that never act.
+    ///
+    /// # Errors
+    ///
+    /// As [`UiaApi::set_value`], with the Invoke pattern in place of the Value pattern.
+    fn invoke(&self, hwnd: usize, depth: usize, target: &dyn Fn(&UiaNode) -> bool) -> Result<()> {
+        let _ = (hwnd, depth, target);
+        Err(crate::error::KaxError::blocked("uia_element_unavailable"))
+    }
 }
 
 /// Process ids and creation times of every running `KakaoTalkUI.exe`, found from the owners

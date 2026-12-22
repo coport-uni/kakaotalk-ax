@@ -2,20 +2,23 @@
 //! [`KakaoBackend`] tools over UI Automation ([`UiaApi`]).
 //!
 //! The port follows the phases of issue #12. Served so far: `build`, `windows` (`kax status`,
-//! `kax ax-windows`), `rooms`, `open_room` and `close_room` (`qt_room_ops`). Every other tool
-//! answers `blocked` with `qt_build_unsupported` until it is ported, so that no call falls
-//! back to the classic backend, which cannot see this build. Arguments are validated first, with the limits of
-//! the classic backend (`win32_engine`), so that a bad call fails the same way on both.
+//! `kax ax-windows`), `rooms`, `open_room` and `close_room` (`qt_room_ops`), `read_messages`
+//! (`qt_messages`), `send_message` and `send_result` (`qt_send`). Every other tool answers
+//! `blocked` with `qt_build_unsupported` until it is ported, so that no call falls back to the
+//! classic backend, which cannot see this build. Arguments are validated first, with the
+//! limits of the classic backend (`win32_engine`), so that a bad call fails the same way on
+//! both.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
 use serde_json::{json, Map, Value};
 
-use crate::ax_core::{KakaoBackend, SendDriver, SendEngine};
+use crate::ax_core::{KakaoBackend, SendEngine};
 use crate::error::{KaxError, Result};
 use crate::macos_ax_logic::{MAX_MEMBER_LIMIT, MAX_ROOM_SCROLL_LIMIT};
+use crate::qt_send::QtSendAdapter;
 use crate::state::{default_send_state_root, default_ui_root, ui_session};
 use crate::uia_api::{
     UiaApi, UiaNode, WindowState, CHAT_WINDOW_CLASS, MAIN_WINDOW_CLASS, SIDE_TAB_CLASS,
@@ -67,10 +70,6 @@ impl QtApp {
     }
 }
 
-/// Reason recorded for a send whose outcome could not be confirmed; the same code as the
-/// classic Windows backend, so a journal record reads the same whichever build wrote it.
-const UNKNOWN_REASON: &str = "windows_confirmation_not_established";
-
 /// [`KakaoBackend`] for the Qt6 build.
 pub struct QtKakao<U: UiaApi> {
     pub api: Arc<U>,
@@ -104,56 +103,6 @@ fn unsupported_value() -> Value {
 
 fn unsupported() -> Result<Value> {
     Ok(unsupported_value())
-}
-
-/// [`SendDriver`] for the Qt6 build. The send journal (deduplication, conflicting reuse of an
-/// `operation_id`, `send_result` lookups) works as on the other backends; every step that would
-/// touch the app answers `qt_build_unsupported` until sending is ported, so nothing is typed
-/// or sent and no new journal record is written.
-struct QtSendAdapter<'a, U: UiaApi> {
-    qt: &'a QtKakao<U>,
-}
-
-impl<U: UiaApi> SendDriver for QtSendAdapter<'_, U> {
-    fn source(&self) -> &'static str {
-        UIA_SOURCE
-    }
-
-    fn confirmation_source(&self) -> &'static str {
-        UIA_SOURCE
-    }
-
-    fn unknown_reason(&self) -> &'static str {
-        UNKNOWN_REASON
-    }
-
-    fn ui_root(&self) -> &Path {
-        &self.qt.ui_root
-    }
-
-    fn state_root(&self) -> &Path {
-        &self.qt.state_root
-    }
-
-    fn prepare(
-        &self,
-        _window_title: &str,
-        _require_self: bool,
-    ) -> Result<(Value, Map<String, Value>)> {
-        Ok((unsupported_value(), Map::new()))
-    }
-
-    fn dispatch(&self, _record: &Map<String, Value>, _text: &str) -> Result<Value> {
-        unsupported()
-    }
-
-    fn read_for_confirmation(&self, _record: &Map<String, Value>) -> Result<Value> {
-        unsupported()
-    }
-
-    fn inspect_for_confirmation(&self, _record: &Map<String, Value>) -> Result<Value> {
-        unsupported()
-    }
 }
 
 impl<U: UiaApi> QtKakao<U> {
