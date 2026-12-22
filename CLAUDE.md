@@ -113,8 +113,11 @@ in `.claude/settings.local.json`.
 Changes to the Windows backend are verified against the real KakaoTalk
 app, which counts as hardware under CommonClaude §5.1.
 
-1. Use only the user's own chat ("나와의 채팅") for reads and sends.
-   Opening any other room marks its messages as read.
+1. Send only to the user's own chat ("나와의 채팅"). Reads may use
+   any room (operator, 2026-12-21). Prefer rooms with no unread
+   messages, because opening a room marks its messages as read.
+   Records that leave this PC (docs, issues, PRs) show only the shape
+   of what was read: no names, room titles or message text.
 2. The user must not touch the keyboard or mouse during a run. Input
    during a call returns `user_input_active`.
 3. Leave at least 3 seconds between calls. Synthetic input from a
